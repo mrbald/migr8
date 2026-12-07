@@ -20,9 +20,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /opt/migr8
 
 # Dependencies first, so editing a migration does not reinstall the drivers.
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE LICENSING.md COMMERCIAL.md ./
 COPY src ./src
-RUN pip install --no-compile '.[oracle,postgres]'
+COPY scripts/check_installed_licenses.py /tmp/check_installed_licenses.py
+RUN pip install --no-compile '.[oracle,postgres]' \
+    && python /tmp/check_installed_licenses.py . \
+    && rm /tmp/check_installed_licenses.py
 
 # The migrations.
 COPY examples ./examples

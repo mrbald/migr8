@@ -24,9 +24,12 @@ review rule. Do not add a prose linter, a readability score, or a word ban.
 
 ```sh
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/mypy src
+.venv/bin/mypy
 .venv/bin/python -m pytest -m 'not oracle and not postgres'
 testenv/dbctl.sh test            # live Oracle and PostgreSQL
 ```
 
 Report a gate that did not run as NOT RUN rather than omitting it.
+
+Use `uv run --locked ty check` for advisory type checking in `src/migr8` and
+`testenv` at Python 3.12. Mypy remains the required type gate.

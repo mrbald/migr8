@@ -72,8 +72,8 @@ in it belongs in a production installer.
 **In a checkout**, for development:
 
 ```bash
-uv sync --all-extras
-uv run migr8 --version
+uv sync --locked --all-extras
+uv run --locked migr8 --version
 ```
 
 ## Configure

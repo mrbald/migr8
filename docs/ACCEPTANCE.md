@@ -172,8 +172,8 @@ therefore covered, 3.50.4 on the host and 3.46.1 there.
 
 The supported floor is Python 3.12 (`requires-python` in `pyproject.toml`).
 Every other measurement in this report was taken on 3.14 and is evidence for
-3.14 only. CI runs lint, types and the service-free suite on both 3.12 and 3.14
-on every push.
+3.14 only. CI runs lint, types and the service-free suite on Python 3.12, 3.13,
+3.14 and 3.15 on every push to `main`. The live database job uses Python 3.14.
 
 The whole suite was run at the floor on 2026-09-15: Python **3.12.12** on Darwin
 25.6.0 arm64, against Oracle Free **23.9.0.25.7** and **PostgreSQL 17.5** from
@@ -210,10 +210,10 @@ published on `127.0.0.1:15433`; `testenv/.env` overrides any port or credential.
 ## Reproducing this report
 
 ```bash
-uv sync --all-extras
+uv sync --locked --all-extras
 
 # Fast gates: pure plus the real SQLite adapter. No service required.
-uv run pytest -m "not oracle and not postgres"
+uv run --locked pytest -m "not oracle and not postgres"
 
 # Disposable services: start, health-check, provision test schemas.
 testenv/dbctl.sh up
@@ -601,7 +601,7 @@ and has no transport to lose, so it produces no unknown outcomes of its own.
 | Wallet and external authentication | **PASS on 2026-09-13, one fixture; NOT RERUN at `0c33699`** | The two certificate tests skipped on 2026-10-10 (`MIGR8_ORACLE_TLS_ADMIN` unset). An initial install over TCPS authenticated by client certificate, proxying into the schema, with no password anywhere; `testenv/provision_tls.sh` builds the fixture and `tests/integration/test_oracle_tls.py` runs it. Self-signed certificates, one listener, one client: no certificate authority, revocation, expiry or rotation, and no TLS-without-client-authentication case. |
 | Windows | **NOT SUPPORTED, NOT RUN** | The SQLite adapter refuses to start on Windows by design. Nothing has been run there. |
 | Network filesystems, hard-link aliases, shared in-memory SQLite | **OUT OF PROFILE** | Out of the SQLite profile by declaration, not by test. |
-| SQLite on Linux | **PASS on 2026-09-13, one distribution; NOT RERUN in a container at `0c33699`** | The service-free suite ran on Debian (`python:3.14-slim`, kernel 6.10.14-linuxkit, aarch64, SQLite 3.46.1) as an unprivileged user: 606 passed, 1 skipped. CI runs the service-free suite on ubuntu-latest, amd64, on every push, on Python 3.12 and 3.14; both `checks` jobs succeeded on `0c33699` (885 passed, 3 skipped, run 38076260436). No other distribution, filesystem or kernel is recorded. |
+| SQLite on Linux | **PASS on 2026-09-13, one distribution; NOT RERUN in a container at `0c33699`** | The service-free suite ran on Debian (`python:3.14-slim`, kernel 6.10.14-linuxkit, aarch64, SQLite 3.46.1) as an unprivileged user: 606 passed, 1 skipped. The `checks` jobs on Python 3.12 and 3.14 succeeded on `0c33699` (ubuntu-latest, amd64, 885 passed, 3 skipped, run 38076260436). No other distribution, filesystem or kernel is recorded. |
 | Power loss | **NOT RUN** | Killing a process is not removing power: the kernel still writes what the process handed it. Nothing here cuts power to a host or a disk. |
 | A filesystem that fills | **PASS on 2026-09-13 and 2026-09-15, at one failure point; skipped on 2026-10-10** | A real 8 MiB tmpfs filled during a batch commit: `SQLITE_FULL`, exit 4, and the durable rows equal the durable checkpoint. Recorded above. Where else ENOSPC can land -- a journal write, a WAL checkpoint, the metadata insert -- is not surveyed, and no failing physical disk was used. |
 | Installation through the operator's index or proxy | **NOT RUN** | The wheel installs into clean environments and runs the examples from outside the source tree: on Linux aarch64 here, and on the CI runner in the release workflow, which also installs the oracle extra and runs it against the live server. Installing a *published* version through the user's own proxy, on the user's own Linux, has not been done, and no x86_64 host other than CI has been recorded. |

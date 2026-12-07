@@ -5,7 +5,7 @@
 ## Checks
 
 - [ ] `ruff check` and `ruff format --check` pass
-- [ ] `mypy src` passes
+- [ ] `mypy` passes
 - [ ] `pytest -m 'not oracle and not postgres'` passes, and the coverage gate holds
 - [ ] Live Oracle and PostgreSQL suites pass, or are reported as NOT RUN with the reason
 - [ ] Prose reviewed against `AGENTS.md`, including comments, docstrings and operator messages

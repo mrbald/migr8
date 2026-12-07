@@ -393,8 +393,16 @@ class _BatchContext:
 class RestartableContext(_BaseContext):
     """Restartable mode: explicit batches, supported DDL, and the progress store."""
 
-    def __init__(self, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    def __init__(
+        self,
+        *,
+        adapter: Adapter,
+        unit: CapturedUnit,
+        latch: RunLatch,
+        attempt: int | None,
+        run_log: RunLog,
+    ) -> None:
+        super().__init__(adapter=adapter, unit=unit, latch=latch, attempt=attempt, run_log=run_log)
         self.progress = ProgressFacade(self)
         self._open_batch: _BatchContext | None = None
 
