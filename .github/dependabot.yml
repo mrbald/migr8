@@ -1,5 +1,4 @@
-# Action versions are pinned by major tag in the workflows; this is what moves
-# them when a major lands, rather than leaving them to rot unnoticed.
+# Check pinned action commits and the Python lockfile for updates each month.
 version: 2
 updates:
   - package-ecosystem: github-actions
