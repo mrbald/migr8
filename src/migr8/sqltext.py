@@ -115,7 +115,7 @@ class Token:
         return self.kind is not TokenKind.COMMENT
 
 
-def tokenize(sql: str) -> list[Token]:
+def tokenize(sql: str, *, mysql: bool = False) -> list[Token]:
     """Split ``sql`` into tokens, preserving literal and comment contents exactly.
 
     Raises :class:`SqlSyntaxError` for an unterminated literal, comment or
@@ -130,19 +130,35 @@ def tokenize(sql: str) -> list[Token]:
         if ch in " \t\r\n\f\v":
             index += 1
             continue
-        if ch == "-" and sql.startswith("--", index):
+        line_comment = ch == "#" and mysql
+        if sql.startswith("--", index):
+            after = index + 2
+            line_comment = not mysql or after == length or ord(sql[after]) <= 32
+        if line_comment:
             end = sql.find("\n", index)
             end = length if end < 0 else end
             tokens.append(Token(TokenKind.COMMENT, sql[index:end], index, end))
             index = end
             continue
         if ch == "/" and sql.startswith("/*", index):
+            if mysql and sql[index : index + 4].upper().startswith(("/*!", "/*M!", "/*+")):
+                raise SqlSyntaxError("executable comments and optimizer hints are unsupported")
             # Oracle block comments do not nest.
             end = sql.find("*/", index + 2)
             if end < 0:
                 raise SqlSyntaxError("unterminated block comment")
             end += 2
             tokens.append(Token(TokenKind.COMMENT, sql[index:end], index, end))
+            index = end
+            continue
+        if mysql and ch in ("'", '"', "`"):
+            end = _scan_doubled_delimiter(sql, index, ch)
+            kind = TokenKind.QUOTED_IDENT if ch == "`" else TokenKind.STRING
+            if kind is TokenKind.STRING and "\\" in sql[index:end]:
+                raise SqlSyntaxError(
+                    "backslashes in MySQL-family SQL string literals are unsupported; use binds"
+                )
+            tokens.append(Token(kind, sql[index:end], index, end))
             index = end
             continue
         if ch == '"':
@@ -155,26 +171,33 @@ def tokenize(sql: str) -> list[Token]:
             tokens.append(Token(TokenKind.STRING, sql[index:end], index, end))
             index = end
             continue
-        if ch == "$":
+        if ch == "$" and not mysql:
             dollar_end = _try_scan_dollar_quoted(sql, index)
             if dollar_end is not None:
                 tokens.append(Token(TokenKind.STRING, sql[index:dollar_end], index, dollar_end))
                 index = dollar_end
                 continue
-        alt = _try_scan_prefixed_string(sql, index)
+        alt = None if mysql else _try_scan_prefixed_string(sql, index)
         if alt is not None:
             end = alt
             tokens.append(Token(TokenKind.STRING, sql[index:end], index, end))
             index = end
             continue
-        if ch.isdigit() or (ch == "." and index + 1 < length and sql[index + 1].isdigit()):
+        starts_decimal = ch == "." and index + 1 < length and sql[index + 1].isdigit()
+        if starts_decimal and mysql and tokens:
+            previous = tokens[-1]
+            # MySQL reads a name component after a dot attached to an identifier,
+            # even when the component begins with a digit.
+            if previous.end == index and previous.kind in (TokenKind.WORD, TokenKind.QUOTED_IDENT):
+                starts_decimal = False
+        if ch.isdigit() or starts_decimal:
             end = _scan_number(sql, index)
             tokens.append(Token(TokenKind.NUMBER, sql[index:end], index, end))
             index = end
             continue
         if _is_ident_start(ch):
             end = index + 1
-            while end < length and _is_ident_part(sql[end]):
+            while end < length and _is_ident_part(sql[end]) and not (mysql and sql[end] == "#"):
                 end += 1
             tokens.append(Token(TokenKind.WORD, sql[index:end], index, end))
             index = end
@@ -219,15 +242,21 @@ def _scan_quoted_ident(sql: str, start: int) -> int:
 
 def _scan_plain_string(sql: str, start: int) -> int:
     """Scan ``'...'`` honouring the doubled-quote escape."""
+    return _scan_doubled_delimiter(sql, start, "'")
+
+
+def _scan_doubled_delimiter(sql: str, start: int, delimiter: str) -> int:
     index = start + 1
     length = len(sql)
     while index < length:
-        if sql[index] == "'":
-            if index + 1 < length and sql[index + 1] == "'":
+        if sql[index] == delimiter:
+            if index + 1 < length and sql[index + 1] == delimiter:
                 index += 2
                 continue
             return index + 1
         index += 1
+    if delimiter == "`":
+        raise SqlSyntaxError("unterminated quoted identifier")
     raise SqlSyntaxError("unterminated string literal")
 
 
@@ -281,9 +310,9 @@ def _scan_alt_quoted(sql: str, body: int) -> int:
     return end + len(terminator)
 
 
-def significant_tokens(sql: str) -> list[Token]:
+def significant_tokens(sql: str, *, mysql: bool = False) -> list[Token]:
     """Tokens with comments removed."""
-    return [tok for tok in tokenize(sql) if tok.significant]
+    return [tok for tok in tokenize(sql, mysql=mysql) if tok.significant]
 
 
 # --- Statement classification ---------------------------------------------------------------------
@@ -403,7 +432,11 @@ def _strings_in_identifier_position(significant: list[Token]) -> frozenset[str]:
 def _identifier_words(tokens: list[Token]) -> set[str]:
     """Upper-cased bare words and quoted identifiers among ``tokens``."""
     names = {tok.upper for tok in tokens if tok.kind is TokenKind.WORD}
-    names.update(tok.text[1:-1].upper() for tok in tokens if tok.kind is TokenKind.QUOTED_IDENT)
+    names.update(
+        tok.text[1:-1].replace(tok.text[0] * 2, tok.text[0]).upper()
+        for tok in tokens
+        if tok.kind is TokenKind.QUOTED_IDENT
+    )
     return names
 
 
@@ -539,7 +572,7 @@ def _standalone_slash(text: str, token: Token) -> bool:
     return text[line_start : token.start].strip() == "" and text[token.end : line_end].strip() == ""
 
 
-def normalize(sql: str) -> Statement:
+def normalize(sql: str, *, mysql: bool = False) -> Statement:
     """Normalise one statement for submission (spec Section 5.3).
 
     * A final standalone ``/`` outside literals and comments is accepted as an
@@ -553,7 +586,7 @@ def normalize(sql: str) -> Statement:
     if "\x00" in sql:
         raise SqlSyntaxError("SQL text contains a NUL byte")
     text = sql
-    significant = significant_tokens(text)
+    significant = significant_tokens(text, mysql=mysql)
     if not significant:
         raise SqlSyntaxError("SQL text contains no statement")
 
@@ -569,7 +602,12 @@ def normalize(sql: str) -> Statement:
 
     # Remove a single trailing end-of-file slash.
     last = significant[-1]
-    if last.kind is TokenKind.PUNCT and last.text == "/" and _standalone_slash(text, last):
+    if (
+        not mysql
+        and last.kind is TokenKind.PUNCT
+        and last.text == "/"
+        and _standalone_slash(text, last)
+    ):
         text = text[: last.start] + text[last.end :]
         significant = significant_tokens(text)
         if not significant:
@@ -577,13 +615,13 @@ def normalize(sql: str) -> Statement:
         if only_terminator():
             raise SqlSyntaxError("SQL text contains only a terminator")
 
-    kind = classify(text)
+    kind = StatementKind.SQL if mysql else classify(text)
 
     if kind is StatementKind.SQL:
         last = significant[-1]
         if last.kind is TokenKind.PUNCT and last.text == ";":
             text = text[: last.start] + text[last.end :]
-            significant = significant_tokens(text)
+            significant = significant_tokens(text, mysql=mysql)
         if any(tok.kind is TokenKind.PUNCT and tok.text == ";" for tok in significant):
             raise SqlSyntaxError(
                 "SQL text appears to contain more than one statement; this tool executes "
@@ -613,15 +651,18 @@ def normalize(sql: str) -> Statement:
     # quoted name is a different object on Oracle, so treating both forms as a
     # reference is the conservative direction.
     name_set = _identifier_words(significant)
-    if words and words[0] == "DO":
+    if words and words[0] == "DO" and not mysql:
         name_set |= _do_body_names(significant)
     names = frozenset(name_set)
     string_names = _strings_in_identifier_position(significant)
     first = significant[0]
+    if mysql and first.kind is not TokenKind.WORD:
+        raise SqlSyntaxError("SQL text must begin with a statement keyword")
     if first.kind is TokenKind.PUNCT and first.text == "@":
         raise SqlSyntaxError("'@' script inclusion is a SQL*Plus command and is not supported")
     if (
-        words
+        not mysql
+        and words
         and words[0] in SQLPLUS_COMMANDS
         and kind is StatementKind.SQL
         and not _is_also_valid_sql(words)

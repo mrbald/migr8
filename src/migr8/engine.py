@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from .adapters.base import Adapter, Boundary, RunnerInfo
 from .checks import SqlCategory, admit_sql_entry, preflight, verify_bindings
 from .config import Config
-from .context import build_context, check_transaction_identity
+from .context import build_context, check_atomic_continuity, check_transaction_identity
 from .diagnostics import RunLog
 from .errors import (
     OUTCOME_NAMES,
@@ -454,11 +454,21 @@ class Engine:
         adapter.begin()
         identity = adapter.establish_transaction_identity()
         try:
-            self._invoke(unit, attempt=None)
+            try:
+                self._invoke(unit, attempt=None)
+            except Exception:
+                if not self.latch.latched:
+                    check_atomic_continuity(
+                        adapter, self.latch, migration_id=unit.id, before="the migration failed"
+                    )
+                raise
             # A latched unknown outcome or contract violation cannot be cleared
             # by author code catching its exception and returning normally
             # (spec Sections 7.2 and 9.2).
             self.latch.check()
+            check_atomic_continuity(
+                adapter, self.latch, migration_id=unit.id, before="the migration completed"
+            )
             self._require_valid(unit)
             check_transaction_identity(
                 adapter,

@@ -21,6 +21,7 @@ from migr8.engine import Engine
 from migr8.errors import Exit, SqlSyntaxError, UnsupportedCapabilityError, UsageError
 from migr8.manifest import Language, Mode
 from migr8.manifest import load as load_manifest
+from migr8.sqltext import normalize
 from migr8.staging import capture_in_place
 
 
@@ -28,6 +29,7 @@ class _StubAdapter:
     """Answers only what preflight asks, and records what it was asked."""
 
     name = "stub"
+    normalize_sql = staticmethod(normalize)
     statement_policy = StatementPolicy(
         atomic=frozenset(),
         query=frozenset(),

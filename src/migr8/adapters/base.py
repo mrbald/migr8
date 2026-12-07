@@ -52,7 +52,7 @@ from ..model import (
     MetaRow,
     Snapshot,
 )
-from ..sqltext import Statement, StatementKind
+from ..sqltext import Statement, StatementKind, normalize
 from ..testing import hooks
 from . import metadata as md
 
@@ -174,6 +174,8 @@ class Adapter(ABC):
     #: The driver's base exception, so shared metadata code can catch the one
     #: thing this engine raises rather than swallowing every exception.
     driver_error: ClassVar[type[Exception]] = Exception
+    #: This adapter can lose its atomic transaction on an admitted DML error.
+    guards_atomic_calls: ClassVar[bool] = False
 
     # --- dialect: how engine-owned metadata SQL is written ----------------------------------------
 
@@ -881,6 +883,15 @@ class Adapter(ABC):
         """
         if not self._engine_transaction:
             raise UsageError("progress writes require an open batch transaction")
+        self._exec(
+            self._progress_upsert_sql(),
+            {"migration_id": migration_id, "prog_key": key, "prog_value": value},
+            operation="progress write",
+            phase="progress",
+            migration_id=migration_id,
+        )
+
+    def _progress_upsert_sql(self) -> str:
         progress = self.metadata_name(PROGRESS_TABLE)
         columns = self._columns("migration_id", "prog_key", "prog_value", "updated_at")
         if self.supports_on_conflict:
@@ -904,13 +915,7 @@ class Adapter(ABC):
                 f"WHEN NOT MATCHED THEN INSERT ({columns}) "
                 f"VALUES (:migration_id, :prog_key, :prog_value, {{now}})"
             )
-        self._exec(
-            sql,
-            {"migration_id": migration_id, "prog_key": key, "prog_value": value},
-            operation="progress write",
-            phase="progress",
-            migration_id=migration_id,
-        )
+        return sql
 
     # --- transaction control (engine-owned) -------------------------------------------------------
 
@@ -978,8 +983,8 @@ class Adapter(ABC):
         """Whether the batch's transaction is open, and if not, how it ended.
 
         The facade asks before every call inside a batch and before the batch
-        commits.  The answer comes from the client library without a round
-        trip, so it never needs the operation guard.  An adapter answers
+        commits. An adapter that makes a server call applies the operation
+        guard itself. An adapter answers
         ``ROLLED_BACK`` only when no admitted statement could have committed;
         when it cannot tell a commit from a rollback it answers ``ENDED``.
         """
@@ -1015,6 +1020,9 @@ class Adapter(ABC):
         """Read the current identity; the caller supplies the guard."""
 
     # --- statement admission (shared; spec Section 5.3) -------------------------------------------
+
+    def normalize_sql(self, text: str) -> Statement:
+        return normalize(text)
 
     @property
     @abstractmethod

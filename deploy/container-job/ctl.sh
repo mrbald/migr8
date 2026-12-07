@@ -56,14 +56,16 @@ require_engine() {
     || die "network $NETWORK does not exist; start the databases with testenv/dbctl.sh up"
 }
 
-# --load is a no-op with dockerd's own builder. Against podman the docker CLI
-# builds in a BuildKit container it creates (`docker buildx ls` shows it), and
-# without --load the result stays in that container's cache, so `docker run`
-# finds no image and tries to pull one.
 cmd_build() {
   require_engine
   note "building $RUNNER_IMAGE"
-  docker build --load --tag "$RUNNER_IMAGE" --file "$HERE/Containerfile" "$ROOT"
+  # A Buildx builder can keep its result in a separate cache. The legacy
+  # builder writes directly to the engine and does not accept --load.
+  if docker buildx version >/dev/null 2>&1; then
+    docker buildx build --load --tag "$RUNNER_IMAGE" --file "$HERE/Containerfile" "$ROOT"
+  else
+    docker build --tag "$RUNNER_IMAGE" --file "$HERE/Containerfile" "$ROOT"
+  fi
 }
 
 # The job's schemas, created by the rig's provisioning scripts from the host

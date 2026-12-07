@@ -1,8 +1,7 @@
 # Quality gates on every push and pull request.
 #
 # `checks` runs lint, format, types and the service-free tests under coverage.
-# `databases` brings up Oracle and PostgreSQL and runs the whole suite against
-# them. README's "tests" badge tracks this workflow, so it covers both jobs.
+# `databases` runs the whole suite against Oracle, PostgreSQL, MySQL and MariaDB.
 #
 # `checks` runs on Python 3.12 through 3.15. `databases` runs on Python 3.14
 # alongside the migration job image. Provisioning Oracle dominates its runtime.
@@ -44,12 +43,10 @@ jobs:
       # Python blocks in docs/ and the example migrations are checked too.
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      # Both drivers are installed above, so the adapters are typed against the
-      # real modules rather than a missing-import stub.
       - run: uv run mypy
       # `coverage report` applies the 100% branch gate over the modules listed
       # in [tool.coverage.report], and is the step that fails the build.
-      - run: uv run coverage run -m pytest -q -m "not oracle and not postgres"
+      - run: uv run coverage run -m pytest -q -m "not oracle and not postgres and not mysql and not mariadb"
       - run: uv run coverage report
 
       # This job runs no services, so the live tests are deselected. Confirm
@@ -63,6 +60,13 @@ jobs:
             exit 1
           fi
           echo "collected $n live-database tests, run by the databases job"
+          for engine in mysql mariadb; do
+            count=$(uv run pytest --collect-only -q -m "$engine" | grep -c '::')
+            if [ "$count" -lt 56 ]; then
+              echo "expected at least 56 $engine contract and integration tests; collected $count"
+              exit 1
+            fi
+          done
 
   # The acceptance gate. It runs testenv/dbctl.sh, the same script the
   # acceptance report tells a reader to run, so CI cannot drift from it.
@@ -79,20 +83,22 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv sync --locked --all-extras
-      - name: start Oracle and PostgreSQL
+      - name: start database services
         run: testenv/dbctl.sh up
       - name: record the server versions the run is evidence for
         run: testenv/dbctl.sh versions
       # dbctl.sh prints every skip and fails on a service one itself, so this
       # job and a developer running the same command get the same gate.
       # docs/ACCEPTANCE.md records running the skipped fixtures elsewhere.
-      - name: full suite against both servers
+      - name: full suite against all four servers
         run: testenv/dbctl.sh test -q
+      - name: verify MySQL and MariaDB TLS connections
+        run: testenv/test_mysql_tls.sh
       # The deployment example, run the way an operator would: the image is
       # built from this checkout and the job runs as a container on the Compose
       # network, against schemas of its own. deploy/container-job/README.md
       # describes the shape.
-      - name: the migration job runs as a container against both servers
+      - name: run the deployment example against Oracle and PostgreSQL
         run: |
           set -euo pipefail
           deploy/container-job/ctl.sh provision

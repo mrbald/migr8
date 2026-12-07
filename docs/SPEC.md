@@ -1,4 +1,4 @@
-# migr8 - Specification v6.3
+# migr8 - Specification v6.4
 
 The maintained specification, kept in step with the implementation in
 `src/migr8/`. No database version is certified by this document alone.
@@ -6,13 +6,13 @@ The maintained specification, kept in step with the implementation in
 Acceptance evidence, including which gates are open, is in
 [`ACCEPTANCE.md`](ACCEPTANCE.md).
 
-The migration protocol is database-agnostic. Oracle, PostgreSQL and SQLite adapters implement it using each database's transaction, locking and metadata behavior. Supported profiles and database-specific acceptance requirements are specified in §13.
+The migration protocol is database-agnostic. Oracle, PostgreSQL, MySQL, MariaDB and SQLite implement it through adapter-specific transactions, locks and metadata. Section 13 defines the supported profiles.
 
 MUST and MUST NOT are requirements; SHOULD permits a documented reason to choose otherwise; MAY is optional. The runner is the migration process. The author writes trusted migration code. The operator chooses the target database and runs the tool.
 
 ## 1. Purpose and scope
 
-`migr8` manages one ordered migration sequence for one database migration-history namespace. A namespace is one target schema on Oracle or PostgreSQL, or one database file within the SQLite profile. Metadata object names are fixed within a namespace. One namespace has one migration stream.
+`migr8` manages one ordered migration sequence for one database migration-history namespace. A namespace is one target schema on Oracle or PostgreSQL, one database on MySQL or MariaDB, or one database file within the SQLite profile. Metadata object names are fixed within a namespace. One namespace has one migration stream.
 
 The database contains an immutable successful prefix and may contain one active restartable migration immediately after it. A source-controlled manifest defines order. A migration has a permanent identity, a source unit, a language, an execution mode, and any declared final validity requirements.
 
@@ -57,7 +57,7 @@ A SUCCESS row does not imply that the runner received its commit acknowledgement
 3. There is at most one ACTIVE row. Its position is the successful-prefix length plus 1, its identity matches that manifest entry, and its stored and requested modes are both restartable.
 4. An active identity and its position cannot change. Its source definition may change only through the recovery admission rules in §10.
 5. Every engine-owned durable transition has defined contents and an explicit recovery rule (§7). Atomic completion includes migration work; restartable completion includes progress deletion. Initialization uses its own completion marker.
-6. Oracle and PostgreSQL execution use one physical database session holding the namespace lock for all migration execution and metadata writes. SQLite's file-lock exception is explicit in §13.3.
+6. The server adapters use one physical database session holding the namespace lock for all migration execution and metadata writes. SQLite's file-lock exception is explicit in §13.3.
 7. All migration-local files executed or read during an attempt come from the same staged unit whose fingerprint was admitted for that attempt.
 8. No later migration executes until the preceding migration is durably successful. A failure stops the run.
 
@@ -292,11 +292,13 @@ A driver-side refusal raised *before* anything is submitted is as definite as a 
 
 - **Oracle:** an `ORA-` error number returned by the server that is not in the adapter's transport-failure list, or a driver code in the adapter's enumerated client-side list. An error the driver reports as `DPY-4011` or with `is_session_dead` set is unknown whatever its ORA number, and the transport-failure list contains every ORA number the driver maps to `DPY-4011`. An unlisted `DPY-` code stays unknown on purpose.
 - **PostgreSQL:** a SQLSTATE outside class `08` (connection exceptions) and other than `40003` `statement_completion_unknown`, which is the server reporting that it does not know whether the statement completed; those two leave the outcome of every call unknown. Class `57` (operator intervention), class `58` (system error) and class `XX` (internal error) leave the outcome of a commit-capable call unknown: an engine-owned commit, `ctx.ddl()`, a restartable SQL entry, or a facade call made in restartable mode outside a batch. For any other call they are a definite rejection, because that call could not make anything durable. `57014` `query_canceled` is definite for every call: the server cancelled the statement and aborted the transaction. A `PANIC` from a failed WAL write during COMMIT (`58030`) is in class `58`, so that COMMIT has an unknown outcome. A `psycopg` error with no SQLSTATE is unknown unless it is a `ProgrammingError` or `NotSupportedError`, which are raised client-side.
-- **The SQLite adapter:** a `sqlite3.Error` is definite, because the library runs in-process and there is no transport to lose. The exception is a commit that fails on storage, where SQLite's own recovery at the next open decides whether the transaction is durable; §13.3 states which codes settle a commit and which do not. SQLite is not evidence for the lost-acknowledgement branches of this contract, which belong to the two transports.
+- **The SQLite adapter:** a `sqlite3.Error` is definite, because the library runs in-process and there is no transport to lose. The exception is a commit that fails on storage, where SQLite's own recovery at the next open decides whether the transaction is durable; §13.3 states which codes settle a commit and which do not. SQLite is not evidence for the lost-acknowledgement branches of this contract, which require a database transport.
 
 An unknown batch outcome may be caught by user code accidentally. The facade must latch the run as unusable and refuse further calls or successful completion. Batch context cleanup must not issue a rollback after an unknown commit outcome. This prevents a caught exception from allowing execution to continue.
 
 The latch has three states. An unknown outcome exits 4 and discards the connection without further SQL. A detected contract violation (§5.1) exits 8. A failed batch exits 3: a facade call or a clean batch exit found the batch transaction rolled back (§5.2) or uncommittable, as when PostgreSQL rejects the transaction-identity read inside a transaction an earlier statement error aborted. Nothing of a failed batch is durable, so cleanup rolls back and the connection is closed normally. An exception that leaves a batch is not latched: it is an ordinary failure the author may handle. In every state, later facade calls, a new `ctx.transaction()` and the completion path re-raise the latched error, ACTIVE is retained, and no SUCCESS row is written.
+
+For MySQL and MariaDB, an enumerated server rejection must carry a server SQLSTATE. Parameter binding and encoding failures detected locally occur before submission. An unrecognized driver error, a lost reply or an ambiguous COMMIT response latches an unknown outcome. A server-confirmed InnoDB deadlock can establish rollback. A missing transaction savepoint without that evidence cannot establish which boundary ended the transaction.
 
 A dead client may leave a live server session executing its submitted call. A fresh runner proceeds only after acquiring the lock, not after observing that the previous operating-system process has disappeared.
 
@@ -543,7 +545,7 @@ An uninitialized compatible namespace is reported distinctly. Missing objects af
 
 `status` reports id, position, state, mode, language, admitted/current fingerprint comparison, first/latest fingerprint comparison, available timestamps, admission count, and optional latest-attempt diagnostics. It reports pending units even when it can also identify a validation failure. Its exit code reflects that failure rather than silently returning a clean result. `status` also reads the history when a pending unit fails the checks that need no connection (a Python source that does not compile, an unsupported capability): it reports the applied rows, the active row and the pending list, marks the failing unit, and exits with that problem's code (2 or 1). When a database condition coexists with such a problem (exit 6, 7, a binding error, or a recovery or history validation failure), the database condition's code decides and both problems are reported, the deciding one first. `validate` stops at the connection-free problem before it connects.
 
-Status remains useful during a long migration. Oracle and PostgreSQL should return committed metadata promptly without waiting for the migration lock. Server availability and ordinary database resource contention still apply; this is not an absolute no-blocking guarantee.
+Status remains useful during a long migration. The server adapters should return committed metadata promptly without waiting for the migration lock. Server availability and ordinary database resource contention still apply; this is not an absolute no-blocking guarantee.
 
 `validate --offline` makes no connection, reads no secret and names no namespace. It performs the checks that need only the plan and the selected backend: manifest order, identity, paths and fingerprints; supported language and mode combinations; required-object declarations; statement admission for every SQL unit; and compilation of every Python source in every Python unit. The report lists the checks it performed, because exit 0 from it is a statement about the plan and not about any target. It cannot establish that the SQL is valid on the server, that the privileges exist, or that a restartable migration converges. It is the first of three gates, the others being a rehearsal against a disposable database of the same engine and `validate` against the actual target; the engine's own check under the namespace lock remains authoritative.
 
@@ -719,13 +721,27 @@ The adapter name is `sqlite`. It is not an Oracle emulator: SQLite success says 
 
 A database that is busy while the connection is set up exits 5 as lock contention (§11.3).
 
-**Exclusion.** To keep exclusion across batch commits, the adapter uses a process-held POSIX advisory file lock associated with the canonical database path. This is an explicit exception to the Oracle and PostgreSQL database-backed lock requirement, and it is why the profile above is limited. Hold it for the entire run and never unlink or recreate a live lock file. The connection and the lock are owned by the same synchronous process; no background database execution may outlive it. `status` does not take the migration file lock. Use committed reads and a short busy timeout.
+**Exclusion.** To keep exclusion across batch commits, the adapter uses a process-held POSIX advisory file lock associated with the canonical database path. This is an explicit exception to the server adapters’ database-backed lock requirement, and it is why the profile above is limited. Hold it for the entire run and never unlink or recreate a live lock file. The connection and the lock are owned by the same synchronous process; no background database execution may outlive it. `status` does not take the migration file lock. Use committed reads and a short busy timeout.
 
 Do not use `sqlite3.executescript()` as a generic atomic SQL executor; use explicit transaction handling and one-statement execution with tested driver semantics.
 
-SQLite runs are fast evidence for shared engine behavior. Live Oracle and PostgreSQL suites remain separately reported gates.
+SQLite runs are fast evidence for shared engine behavior. The server adapters also run against their respective database services.
 
 Sources: [isolation](https://www.sqlite.org/isolation.html), [synchronous](https://www.sqlite.org/pragma.html#pragma_synchronous), [atomic commit](https://www.sqlite.org/atomiccommit.html), [transaction errors](https://www.sqlite.org/lang_transaction.html), [backup API](https://www.sqlite.org/backup.html).
+
+### 13.4 MySQL and MariaDB
+
+The MySQL 8.4 and MariaDB 11.8 profiles use PyMySQL and InnoDB on a single writable server. The configured adapter must match the server family. Every migrating process connects directly to the same server, selects the same database and holds its database-derived `GET_LOCK` on that physical session across commits and DDL. A failover, load-balanced writer pool or multi-primary cluster falls outside this exclusion guarantee.
+
+Atomic migrations and restartable Python batches admit supported transactional reads and DML. DDL commits implicitly on these servers and is restricted to restartable execution outside a batch. A private savepoint checks that the transaction owning the migration work still exists before further work or success. If its continuity cannot be established, execution must stop. Loss of a commit or DDL acknowledgement discards the session and leaves reconciliation to a new lock holder.
+
+Use an InnoDB-only database and an account scoped to it. Require `innodb_flush_log_at_trx_commit=1`, `innodb_rollback_on_timeout=OFF` and, with binary logging enabled, `sync_binlog=1`. Catalog checks reject visible unsupported engines, views, triggers, routines, events and cross-database foreign keys. The operator must establish that hidden dependencies, side-effecting user-defined functions and concurrent DDL are absent. Explicit transaction control, session changes, client delimiter commands, executable comments and multi-statement scripts are outside the SQL profile. The MySQL and MariaDB names are recorded separately in the namespace binding.
+
+Preserve the inherited session time zone and SQL modes. Require strict transactional writes and no storage-engine substitution. Reject `ANSI_QUOTES` and modes that suppress column, index or table options in `SHOW CREATE TABLE`. A backslash in a source string literal is ambiguous across escape modes and must be rejected before submission. Values supplied through driver binds use the active session's escaping behavior.
+
+DDL that the migration needs to retry must converge after an interrupted run. The shared example uses `CREATE TABLE IF NOT EXISTS` in a restartable migration, an atomic seed, then a Python batch that commits the updated rows and progress key together. [Example](../examples/mysql/)
+
+MySQL and MariaDB document the statements that commit implicitly. [MySQL](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html) · [MariaDB](https://mariadb.com/docs/server/reference/sql-statements/transactions/sql-statements-that-cause-an-implicit-commit)
 
 ## 14. Acceptance evidence
 
@@ -738,6 +754,7 @@ Maintain a checked-in test matrix and an execution report with actual commands, 
 | Pure/unit | Manifest validation, canonical fingerprints, paths, lexer, state validation | Deterministic fixtures, including malformed and colliding definitions. |
 | SQLite | Fast real transactional and CLI feedback, and the SQLite profile itself | Actual SQLite files and processes, in both supported journal modes; real process death at each durable boundary; stated profile limits. |
 | PostgreSQL integration | Session locking and PostgreSQL execution contracts | Real pinned server, driver, concurrent sessions and process failures. |
+| MySQL and MariaDB integration | InnoDB transactions, named locks, implicit DDL commits and checkpoint recovery | Run each adapter against its own pinned server, including transaction loss and both acknowledgement outcomes. |
 | Oracle integration | Oracle execution and recovery contracts | Real Oracle server, metadata/DDL/PLSQL behavior, lock and commit-failure evidence. |
 | Oracle 19c release gate | Claimed 19c compatibility | Full applicable suite on recorded real 19.x update. |
 

@@ -6,7 +6,7 @@
 
 - [ ] `ruff check` and `ruff format --check` pass
 - [ ] `mypy` passes
-- [ ] `pytest -m 'not oracle and not postgres'` passes, and the coverage gate holds
-- [ ] Live Oracle and PostgreSQL suites pass, or are reported as NOT RUN with the reason
+- [ ] The service-free suite and its coverage gate pass.
+- [ ] Report the live results for Oracle, PostgreSQL, MySQL and MariaDB. Mark any unrun suite NOT RUN.
 - [ ] Prose reviewed against `AGENTS.md`, including comments, docstrings and operator messages
 - [ ] `docs/SPEC.md` still matches the behaviour; evidence in `docs/ACCEPTANCE.md` is dated and scoped

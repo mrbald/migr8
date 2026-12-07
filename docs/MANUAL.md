@@ -38,15 +38,13 @@ python3 -m venv /opt/migr8            # 3.12 or later
 Give the environment to an account that owns it and let the account that runs
 migrations read and execute it. The runner writes nothing there.
 
-`postgres` is the third extra and pulls `psycopg`. The SQLite adapter needs no
-driver: it uses the standard library. Nothing else is required at run time — no
-checkout, no `uv`, no compiler, no test framework, no linter, and no driver for
-a database you do not use.
+The `oracle` extra installs python-oracledb, `postgres` installs psycopg, and
+either `mysql` or `mariadb` installs PyMySQL. SQLite uses the standard library.
 
 Pinning `migr8` alone does not pin what the driver resolves to, so install from
-a dependency set with versions and hashes. Each release publishes one per
-profile, `runtime-base.txt` and `runtime-oracle.txt`, built from the same
-`pyproject.toml` the wheel was:
+a dependency set with versions and hashes. The release assets contain
+`runtime-<extra>.txt` for each database extra, exported from the tested
+`uv.lock`. SQLite needs only the wheel.
 
 ```bash
 /opt/migr8/bin/pip install --require-hashes -r runtime-oracle.txt
@@ -84,7 +82,7 @@ migrations, in what order. Neither ever contains a password.
 ```toml
 # migr8.toml
 [database]
-adapter = "oracle"                     # oracle | postgres | sqlite
+adapter = "oracle"                     # oracle | postgres | mysql | mariadb | sqlite
 dsn = "db.internal:1521/ORDERS"
 user = "ORDERS_MIGRATOR"
 target_schema = "ORDERS"               # defaults to the connect user
@@ -191,6 +189,69 @@ the user itself (`PGUSER`, then the operating-system user). When
 `PGPASSFILE` and `~/.pgpass`), and the server may need no password at all
 (`trust`, `peer` or certificate authentication). `target_schema` must be an
 unquoted lowercase identifier.
+
+### MySQL and MariaDB
+
+Select `mysql` for MySQL 8.4 or `mariadb` for MariaDB 11.8. Use a dedicated
+database on one writable server, InnoDB tables, and an account scoped to that
+database. Use a lowercase ASCII database name. The account needs visibility
+of the database's objects and privileges for the migration SQL and metadata.
+The database owner must rule out cross-database foreign keys, routines with
+side effects and schema changes outside the migration run. Catalog inspection
+can only report objects visible to the account. The runner derives a
+session-level named lock from the database name. Supply the password in
+`MIGR8_PASSWORD`.
+
+```toml
+[database]
+adapter = "mysql"
+dsn = "db.internal:3306"
+user = "orders_migrator"
+target_schema = "orders"
+
+[mysql]
+tls_ca = "/etc/migr8/ca.pem"
+
+[lock]
+provider = "named"
+timeout_seconds = 60
+```
+
+For MariaDB, use `adapter = "mariadb"` and put `tls_ca` under `[mariadb]`.
+The certificate must match the host in `dsn`. Plaintext connections are limited
+to the numeric addresses `127.0.0.1` and `[::1]`. The local examples share a
+manifest and use different ports. [MySQL and MariaDB example](../examples/mysql/)
+
+Migration SQL uses the inherited session time zone, isolation level and SQL
+modes. The runner adds `NO_ENGINE_SUBSTITUTION` and a strict mode if needed
+and sets InnoDB as the default storage engine. A consistent metadata read uses
+repeatable-read isolation for that snapshot only. Modes that change
+double-quote interpretation or hide parts of `SHOW CREATE TABLE`, including
+MariaDB's `MYSQL323` and `MYSQL40`, are refused. The runner enables
+foreign-key and uniqueness checks and, on
+MariaDB, CHECK constraint enforcement. Source string literals containing a
+backslash are refused under either escape mode. Supply those values as bound
+parameters in a Python migration. Bind naive `datetime` and `time` values
+expressed in the intended session time zone. The adapter rejects values
+carrying `tzinfo` before the driver can discard their offset.
+
+Use restartable mode for DDL. Both servers can commit before executing DDL,
+including a statement that subsequently fails. A retry must handle objects
+that an earlier attempt already created. Put transactional DML in an atomic
+migration or inside `ctx.transaction()` in a restartable Python migration.
+Bind values with `%s`. Use unqualified table and column names, including in
+joins. The DDL profile admits `CREATE TABLE` with a column list,
+`ALTER TABLE … ADD COLUMN`, single-table `DROP TABLE`, and simple
+`CREATE [UNIQUE] INDEX` and `DROP INDEX`. See the
+[supported SQL profile](SPEC.md#134-mysql-and-mariadb).
+
+For a restartable SQL file, prefer DDL that can safely run twice, such as
+`CREATE TABLE IF NOT EXISTS`. MySQL's `ADD COLUMN` may report a duplicate
+after a lost reply. Inspect the actual definition with `SHOW CREATE TABLE`
+from a database client before admitting a corrected active migration with
+`--recover`. A duplicate column name alone cannot establish its type or default.
+
+### SQLite
 
 On SQLite the configuration names the file and the durability it requires:
 
@@ -863,17 +924,17 @@ immediately after the successful prefix.
 
 ### Adapter differences that affect how you write migrations
 
-| | Oracle | PostgreSQL | sqlite |
-|---|---|---|---|
-| DDL in atomic mode | no | yes | yes |
-| `require_valid` | supported | refused | refused |
-| PL/SQL | yes | no, use `DO` | no |
-| Namespace lock | `DBMS_LOCK` | session advisory lock | POSIX file lock |
-| Separate connect user and schema | yes | no | n/a |
-| Parameters | `:name` | `%s` / `%(name)s` | `:name` or `?` |
+| | Oracle | PostgreSQL | MySQL / MariaDB | SQLite |
+|---|---|---|---|---|
+| DDL in atomic mode | no | supported statements | no | supported statements |
+| `require_valid` | supported | refused | refused | refused |
+| Procedural SQL | PL/SQL | `DO` | refused | refused |
+| Namespace lock | `DBMS_LOCK` | session advisory lock | `GET_LOCK` | POSIX file lock |
+| Separate connect user and schema | yes | yes | yes | n/a |
+| Parameters | `:name` | `%s` / `%(name)s` | `%s` / `%(name)s` | `:name` or `?` |
 
 SQLite is a supported target within the profile below, and it is also the fast
-suite for everything the three adapters share. It is not an Oracle emulator: a
+suite for shared engine behavior. It is not an Oracle emulator: a
 migration that works on SQLite has been shown nothing about Oracle's DDL commits,
 server locks or transport failures.
 

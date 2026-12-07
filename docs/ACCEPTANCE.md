@@ -1,9 +1,43 @@
 # Acceptance report
 
-Specification: [`SPEC.md`](SPEC.md) (v6.3). Implementation: `src/migr8/`.
-Architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md). Report date: 2026-10-10, for
-commit `0c33699`. Runs dated 2026-09-13 to 2026-09-16 stay below with their
-dates; [Not rerun at 0c33699](#not-rerun-at-0c33699) lists the ones not repeated.
+The current specification is [v6.4](SPEC.md). The October 2026 report below
+describes v6.3 at `0c33699` and retains the dates of its September runs.
+[Architecture](ARCHITECTURE.md) · [Earlier checks not rerun at 0c33699](#not-rerun-at-0c33699)
+
+## MySQL and MariaDB qualification
+
+On 2026-12-08 the 0.3.0 candidate ran on macOS arm64 against four local
+Linux arm64 containers. The full suite passed 1,270 tests on Python 3.14.0
+and again on 3.15.2.
+The service-free suite passed 946 tests on each of 3.12.12,
+3.13.15, 3.14.0 and 3.15.2, with 100% branch coverage across the five
+configured core modules. Two Oracle wallet tests and the SQLite small-filesystem
+test skipped because their fixtures were unset. The test rig recorded the server banners with
+`testenv/dbctl.sh versions`. [Image pins](../testenv/compose.yaml)
+
+| Server | Driver | Checks run |
+|---|---|---|
+| MySQL 8.4.13 | PyMySQL 1.2.4 | Shared adapter contract, InnoDB integration suite and example |
+| MariaDB 11.8.10 | PyMySQL 1.2.4 | Shared adapter contract, InnoDB integration suite and example |
+| Oracle Database Free 23.9.0.25.07 | python-oracledb 26.2.0, Thin | Existing Oracle integration suite |
+| PostgreSQL 17.5 | psycopg 3.3.9 | Existing PostgreSQL integration suite |
+
+The MySQL and MariaDB suites passed 124 cases across the two servers. These
+included lock contention, metadata damage, a real InnoDB deadlock, checkpoint
+recovery, and a proxy interrupting writes before delivery or after the server
+committed. Both servers retained a +02:00 session time zone and strict SQL
+modes for migration DML. Parameter tests round-tripped quotes and backslashes
+in single statements and batches under both native escape modes. A bind with
+Python timezone information was refused before submission and the atomic
+migration rolled back. A naive retry wrote the expected timestamp.
+The shared example applied three migrations on each server,
+validated all three fingerprints and reported zero pending on a second run.
+The client also ran the example over verified TLS to each server on loopback
+and refused the connection when configured with an unrelated CA. The
+[repeatable TLS gate](../testenv/test_mysql_tls.sh) also checks rejection of a
+hostname mismatch on both engines and a server without TLS. Multi-writer,
+failover and replication deployments were **NOT RUN**.
+[Live cases](../tests/integration/test_mysql_family.py)
 
 ## Status
 
@@ -213,7 +247,7 @@ published on `127.0.0.1:15433`; `testenv/.env` overrides any port or credential.
 uv sync --locked --all-extras
 
 # Fast gates: pure plus the real SQLite adapter. No service required.
-uv run --locked pytest -m "not oracle and not postgres"
+uv run --locked pytest -m "not oracle and not postgres and not mysql and not mariadb"
 
 # Disposable services: start, health-check, provision test schemas.
 testenv/dbctl.sh up
@@ -225,6 +259,8 @@ testenv/dbctl.sh test
 # One gate at a time.
 testenv/dbctl.sh test -m oracle
 testenv/dbctl.sh test -m postgres
+testenv/dbctl.sh test -m mysql
+testenv/dbctl.sh test -m mariadb
 
 testenv/dbctl.sh down              # containers removed, volumes kept
 testenv/dbctl.sh destroy           # also removes this project's volumes

@@ -15,7 +15,9 @@ from __future__ import annotations
 import contextlib
 import os
 from datetime import datetime
+from functools import partial
 
+import mysql_support
 import pytest
 import support
 
@@ -25,7 +27,6 @@ from migr8.config import load as load_config
 from migr8.errors import MetadataDamagedError, UnsupportedCapabilityError, UsageError
 from migr8.manifest import Language, Mode
 from migr8.model import HISTORY_TABLE, META_TABLE, PROGRESS_TABLE, MetadataState
-from migr8.sqltext import normalize
 
 LOCK_ID = 4719  # distinct from the other suites so they never contend
 
@@ -123,19 +124,25 @@ BUILDERS = {
     "sqlite": _sqlite_config,
     "oracle": _oracle_config,
     "postgres": _postgres_config,
+    "mysql": partial(mysql_support.contract_config, engine="mysql"),
+    "mariadb": partial(mysql_support.contract_config, engine="mariadb"),
 }
 
 ADAPTERS = [
     pytest.param("sqlite", marks=pytest.mark.sqlite),
     pytest.param("oracle", marks=pytest.mark.oracle),
     pytest.param("postgres", marks=pytest.mark.postgres),
+    pytest.param("mysql", marks=pytest.mark.mysql),
+    pytest.param("mariadb", marks=pytest.mark.mariadb),
 ]
 
 
 @pytest.fixture(params=ADAPTERS)
-def ready(request, tmp_path):
+def ready(request, tmp_path, monkeypatch):
     """A connected, locked, initialized adapter for one engine."""
     config_path = BUILDERS[request.param](tmp_path)
+    if request.param in {"mysql", "mariadb"}:
+        monkeypatch.setenv("MIGR8_PASSWORD", mysql_support.test_password(request.param))
     adapter = adapters.create(load_config(config_path))
     adapter.connect()
     try:
@@ -394,7 +401,7 @@ def test_placeholders_are_translated_before_the_timestamp_expression(paramstyle,
 def test_forbidden_tokens_are_refused_in_every_context(ready: Adapter):
     policy = ready.statement_policy
     token = "COMMIT" if "COMMIT" in policy.forbidden else sorted(policy.forbidden)[0]
-    statement = normalize(f"{token} x" if token != "COMMIT" else "COMMIT")
+    statement = ready.normalize_sql(f"{token} x" if token != "COMMIT" else "COMMIT")
     for mode, in_batch in (
         (Mode.ATOMIC, False),
         (Mode.RESTARTABLE, True),
@@ -405,7 +412,7 @@ def test_forbidden_tokens_are_refused_in_every_context(ready: Adapter):
 
 
 def test_dml_outside_a_batch_is_refused_in_restartable_mode(ready: Adapter):
-    statement = normalize("UPDATE probe_table SET col = 1")
+    statement = ready.normalize_sql("UPDATE probe_table SET col = 1")
     with pytest.raises(UsageError, match=r"outside a ctx\.transaction"):
         ready.admit_statement(statement, mode=Mode.RESTARTABLE, in_batch=False)
     # The same statement is admitted inside a batch and in atomic mode.
@@ -415,7 +422,7 @@ def test_dml_outside_a_batch_is_refused_in_restartable_mode(ready: Adapter):
 
 def test_queries_are_admitted_outside_a_batch(ready: Adapter):
     ready.admit_statement(
-        normalize("SELECT 1 FROM probe_table"), mode=Mode.RESTARTABLE, in_batch=False
+        ready.normalize_sql("SELECT 1 FROM probe_table"), mode=Mode.RESTARTABLE, in_batch=False
     )
 
 
@@ -430,7 +437,7 @@ def test_queries_are_admitted_outside_a_batch(ready: Adapter):
 )
 def test_ddl_inside_a_batch_is_refused_and_names_ctx_ddl(ready: Adapter, sql):
     with pytest.raises(UsageError, match=r"ctx\.ddl\(\) outside the batch"):
-        ready.admit_statement(normalize(sql), mode=Mode.RESTARTABLE, in_batch=True)
+        ready.admit_statement(ready.normalize_sql(sql), mode=Mode.RESTARTABLE, in_batch=True)
 
 
 @pytest.mark.parametrize("verb", ["INSERT", "UPDATE", "DELETE", "MERGE"])
@@ -441,8 +448,17 @@ def test_a_cte_that_ends_in_dml_is_refused_outside_a_batch(ready: Adapter, verb)
         "DELETE": "DELETE FROM probe_table",
         "MERGE": "MERGE INTO probe_table USING c ON (1 = 1) WHEN MATCHED THEN DELETE",
     }
-    statement = normalize(f"WITH c(n) AS (SELECT 1 FROM probe_table) {tails[verb]}")
+    statement = ready.normalize_sql(f"WITH c(n) AS (SELECT 1 FROM probe_table) {tails[verb]}")
     assert statement.cte_verb == verb
+    if ready.name in {"mysql", "mariadb"}:
+        for mode, in_batch in (
+            (Mode.ATOMIC, False),
+            (Mode.RESTARTABLE, True),
+            (Mode.RESTARTABLE, False),
+        ):
+            with pytest.raises(UsageError, match="supports WITH only for queries"):
+                ready.admit_statement(statement, mode=mode, in_batch=in_batch)
+        return
     with pytest.raises(UsageError, match=rf"WITH \.\.\. {verb} outside a ctx\.transaction"):
         ready.admit_statement(statement, mode=Mode.RESTARTABLE, in_batch=False)
     ready.admit_statement(statement, mode=Mode.RESTARTABLE, in_batch=True)
@@ -450,7 +466,7 @@ def test_a_cte_that_ends_in_dml_is_refused_outside_a_batch(ready: Adapter, verb)
 
 
 def test_a_cte_that_ends_in_select_is_admitted_outside_a_batch(ready: Adapter):
-    statement = normalize("WITH c(n) AS (SELECT 1 FROM probe_table) SELECT n FROM c")
+    statement = ready.normalize_sql("WITH c(n) AS (SELECT 1 FROM probe_table) SELECT n FROM c")
     ready.admit_statement(statement, mode=Mode.RESTARTABLE, in_batch=False)
 
 
@@ -469,8 +485,17 @@ def test_a_data_modifying_cte_body_is_refused_outside_a_batch_on_postgres(ready:
     SQLite and Oracle CTE bodies cannot hold DML, so their admission reads the
     main verb only and the database refuses the body.
     """
-    statement = normalize(sql)
+    statement = ready.normalize_sql(sql)
     assert statement.cte_verb == "SELECT"
+    if ready.name in {"mysql", "mariadb"}:
+        for mode, in_batch in (
+            (Mode.ATOMIC, False),
+            (Mode.RESTARTABLE, True),
+            (Mode.RESTARTABLE, False),
+        ):
+            with pytest.raises(UsageError, match="supports WITH only for queries"):
+                ready.admit_statement(statement, mode=mode, in_batch=in_batch)
+        return
     if ready.name == "postgres":
         with pytest.raises(UsageError, match=r"modifies data and would autocommit"):
             ready.admit_statement(statement, mode=Mode.RESTARTABLE, in_batch=False)
@@ -491,10 +516,14 @@ def test_a_data_modifying_cte_body_is_refused_outside_a_batch_on_postgres(ready:
 )
 def test_reserved_metadata_objects_are_refused(ready: Adapter, sql):
     """Every way of naming the object is a reference, quoted or qualified."""
+    match = "reserved metadata object"
+    if ready.name in {"mysql", "mariadb"}:
+        sql = sql.replace('"', "`")
+        match = "qualified names" if "." in sql else match
+    with pytest.raises(UsageError, match=match):
+        ready.admit_statement(ready.normalize_sql(sql), mode=Mode.ATOMIC, in_batch=False)
     with pytest.raises(UsageError, match="reserved metadata object"):
-        ready.admit_statement(normalize(sql), mode=Mode.ATOMIC, in_batch=False)
-    with pytest.raises(UsageError, match="reserved metadata object"):
-        ready.admit_ddl(normalize(f"DROP TABLE {HISTORY_TABLE}"))
+        ready.admit_ddl(ready.normalize_sql(f"DROP TABLE {HISTORY_TABLE}"))
 
 
 #: An application object whose name merely *contains* a reserved one, built by
@@ -517,17 +546,17 @@ _LOOKALIKE_META = f"custo{META_TABLE}"
     ],
 )
 def test_names_that_merely_contain_a_reserved_name_are_admitted(ready: Adapter, sql):
-    ready.admit_statement(normalize(sql), mode=Mode.ATOMIC, in_batch=False)
+    ready.admit_statement(ready.normalize_sql(sql), mode=Mode.ATOMIC, in_batch=False)
 
 
 def test_ddl_naming_a_lookalike_object_is_admitted(ready: Adapter):
-    ready.admit_ddl(normalize(f"CREATE TABLE {_LOOKALIKE_META} (id INTEGER)"))
+    ready.admit_ddl(ready.normalize_sql(f"CREATE TABLE {_LOOKALIKE_META} (id INTEGER)"))
 
 
 def test_ddl_allow_list_is_enforced(ready: Adapter):
-    ready.admit_ddl(normalize("CREATE TABLE probe_ddl (id INTEGER)"))
+    ready.admit_ddl(ready.normalize_sql("CREATE TABLE probe_ddl (id INTEGER)"))
     with pytest.raises(UsageError, match="DDL allow-list"):
-        ready.admit_ddl(normalize("SELECT 1 FROM probe_table"))
+        ready.admit_ddl(ready.normalize_sql("SELECT 1 FROM probe_table"))
 
 
 def test_required_object_declarations_are_admitted_or_refused_consistently(ready: Adapter):

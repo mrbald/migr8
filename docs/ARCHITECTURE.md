@@ -19,13 +19,14 @@ core, ~3,000 code lines, no database dependency
   diagnostics                                correlation id and event log
   cli  readonly  reporting                   three commands and their output
 
-adapters, ~3,000 code lines
+adapters
   base          the contract plus every shared rule: the operation guard,
                 history transitions, metadata initialization and inspection,
                 the progress store, statement admission, engine transactions
   metadata      the logical layout, state classification, definition comparison
   oracle        DBMS_LOCK, transaction identity, ALL_* validity
   postgres      advisory lock, transactional DDL, real xid guard
+  mysql         MySQL and MariaDB session locks, InnoDB transactions, savepoint guard
   sqlite        local file database: file lock, stated enforcement boundary
 ```
 
@@ -33,7 +34,7 @@ The dependency direction is one-way, but not the way a one-line summary suggests
 `adapters` imports from the core (`config`, `errors`, `latch`, `manifest`,
 `model`, `sqltext`), and `engine`, `context` and `checks` import
 `adapters.base` for the `Adapter` contract, `Boundary` and `OutcomeClass`. No
-core module imports a concrete driver: `oracle`, `postgres` and `sqlite`
+core module imports a concrete driver. The database implementations
 are reached only through `adapters.create`, and the engine contains no
 engine-specific SQL. `checks` exists so the read-only commands can preflight
 without importing `engine`, which would pull in the Python unit loader;
@@ -270,7 +271,7 @@ directly. The gain is cosmetic; recorded as available.
 
 `.github/workflows/ci.yml` runs `ruff check`, `ruff format --check`, `mypy` over
 `src` and `testenv`, the service-free tier under branch coverage, and then, in a
-separate job, the whole suite against real Oracle and PostgreSQL servers brought
+separate job, the whole suite against Oracle, PostgreSQL, MySQL and MariaDB brought
 up by `testenv/dbctl.sh` — the same script the acceptance report tells a reader to
 run. Both jobs refuse to pass while testing less than they claim: one asserts the
 live tests still exist, the other that none of them skipped.
