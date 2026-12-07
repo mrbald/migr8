@@ -6,19 +6,19 @@ Releases are tag-driven. A push of a tag that matches `v*` starts
 [`.github/workflows/release.yml`](../.github/workflows/release.yml). The workflow
 runs the whole CI workflow as its first job, the live-database suite included.
 It checks that the tag is annotated and names `TOOL_VERSION` from
-`src/migr8/version.py`, builds the sdist and the wheel, and exports the runtime
-dependency set of each database extra from `uv.lock` with hashes.
-The base profile has no runtime dependencies. It then smoke-tests the installed
-wheel with [`scripts/release_smoke.sh`](../scripts/release_smoke.sh): without an
-extra against SQLite, and with each extra against Oracle, PostgreSQL, MySQL or
-MariaDB in a dedicated test namespace. It publishes only the files the smoke
-installed. Publication uses trusted publishing (OIDC) in the `pypi`
-environment; the repository holds no PyPI token. The environment has no
-required reviewer, so a tag push publishes without a further click. The GitHub
-release that follows carries the sdist, the wheel,
-one `runtime-<extra>.txt` per database extra, `versions.txt` (the servers the
-smoke ran against) and `SHA256SUMS`. The workflow's header comment lists its
-jobs and records the one-time trusted-publisher setup on pypi.org.
+`src/migr8/version.py`. It builds the sdist and wheel, builds a standalone
+`migr8-X.Y.Z.pyz` from that wheel, and exports each database extra's runtime
+dependencies from `uv.lock` with hashes.
+
+[`scripts/release_smoke.sh`](../scripts/release_smoke.sh) runs the installed
+wheel against SQLite and all four live database services in dedicated test
+namespaces. It compares the zipapp with the wheel, runs the SQLite example
+under isolated Python, and validates each server example offline from the
+zipapp with its driver dependencies installed. PyPI receives the smoked wheel
+and sdist through trusted publishing (OIDC). The GitHub release carries those
+distributions, the smoked zipapp, one `runtime-<extra>.txt` per database extra,
+`versions.txt` and `SHA256SUMS`. The workflow header records the trusted
+publisher setup.
 
 `src/migr8/version.py` is the only version source. `pyproject.toml` reads the
 package version from `TOOL_VERSION`, and every durable history row records it.
@@ -30,6 +30,32 @@ documentation or a correction with no behaviour change.
 The annotated tag's message is the release note. Its first line is the
 summary. Its body answers, in a fixed order, what an operator checks before
 upgrading; the template is under "Make a release".
+
+## Run the standalone archive
+
+Download `migr8-X.Y.Z.pyz` from the GitHub release and run it from a project
+directory with Python 3.12 or later. SQLite uses the Python standard library
+and needs no package installation.
+
+```sh
+python3.12 -I -S /path/to/migr8-X.Y.Z.pyz --version
+python3.12 -I -S /path/to/migr8-X.Y.Z.pyz status
+```
+
+Oracle, PostgreSQL, MySQL and MariaDB load their drivers from the interpreter's
+environment. For example, create a virtual environment and install the
+PostgreSQL dependency file from the same release.
+
+```sh
+python3.12 -m venv .venv-migr8
+.venv-migr8/bin/python -m pip install --require-hashes -r /path/to/runtime-postgres.txt
+.venv-migr8/bin/python -I /path/to/migr8-X.Y.Z.pyz validate --offline
+```
+
+Use the runtime file for your adapter. The zipapp keeps every file from the
+pure wheel, including its license metadata and texts, and adds the Python
+entry point. Fixed ZIP metadata and stored entries make independent builds
+from identical wheel payloads produce identical bytes.
 
 ## Make a release
 
@@ -64,16 +90,20 @@ The tag checks in `build` run whenever the ref is a tag, on a push or a manual
 run.
 
 The smoke test also runs locally, on macOS or Linux, against a local build.
-`dist/` must hold only this build's two files:
+`dist/` holds the wheel and sdist. Build the zipapp beside those distributions.
 
 ```sh
 rm -rf dist
 uv build --sdist && uv build --wheel
+python="$(uv python find 3.12)"
+wheel="$(find dist -type f -name 'migr8-*-py3-none-any.whl')"
+zipapp="$(mktemp -d)/$(basename "$wheel" -py3-none-any.whl).pyz"
+"$python" -I -S scripts/build_zipapp.py "$wheel" "$zipapp"
 exports="$(mktemp -d)"
 for engine in oracle postgres mysql mariadb; do
   uv export --locked --no-dev --no-emit-project --extra "$engine" -o "$exports/runtime-$engine.txt"
 done
-PYTHON="$(uv python find 3.12)" bash scripts/release_smoke.sh dist "$exports"
+PYTHON="$python" MIGR8_SMOKE_PYZ="$zipapp" bash scripts/release_smoke.sh dist "$exports"
 ```
 
 Without its connection variables, each live run prints a `SKIP:` line and the

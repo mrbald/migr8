@@ -13,7 +13,9 @@
 # with --no-deps, and drives the installed `migr8` from a scratch directory with
 # PYTHONPATH unset. Inputs are copies of the checkout's examples/; code never
 # comes from the checkout. Last, it rebuilds a wheel from the sdist and compares
-# the two payloads.
+# the two payloads. If MIGR8_SMOKE_PYZ names a zipapp, compare it with the
+# wheel, run SQLite in isolated Python, and check each extra before installing
+# migr8 into its venv.
 #
 # base runs the SQLite example end to end. The database extras run their
 # example's offline validation, and a full migrate against a live server when
@@ -23,6 +25,7 @@
 # Environment:
 #   PYTHON                       interpreter for the venvs, 3.12 or later
 #                                (default: python3)
+#   MIGR8_SMOKE_PYZ              versioned standalone archive to check
 #   MIGR8_SMOKE_ORACLE_DSN       Oracle connect string, e.g. localhost:15210/FREEPDB1
 #   MIGR8_SMOKE_ORACLE_USER      connect user, which is also the target schema
 #   MIGR8_SMOKE_ORACLE_PASSWORD
@@ -52,6 +55,7 @@ dist="$(cd "$1" && pwd)"
 exports="$(cd "$2" && pwd)"
 python="${PYTHON:-python3}"
 require_live="${MIGR8_SMOKE_REQUIRE_LIVE:-}"
+zipapp="${MIGR8_SMOKE_PYZ:-}"
 
 fail() {
     echo "FAIL: $*" >&2
@@ -93,6 +97,10 @@ version="$(basename "$wheel" | cut -d- -f2)"
 [ "$(basename "$sdist")" = "migr8-$version.tar.gz" ] \
     || fail "$(basename "$sdist") does not name the wheel's version $version"
 ok "candidate: $(basename "$wheel") and $(basename "$sdist")"
+if [ -n "$zipapp" ]; then
+    [ -f "$zipapp" ] || fail "zipapp is missing: $zipapp"
+    zipapp="$(cd "$(dirname "$zipapp")" && pwd)/$(basename "$zipapp")"
+fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/migr8-smoke.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -126,6 +134,11 @@ check_install() {
             --require-hashes -r "$closure" \
             || fail "[$profile] pip install --require-hashes -r runtime-$profile.txt"
         ok "[$profile] runtime-$profile.txt installed with --require-hashes"
+        if [ -n "$zipapp" ]; then
+            "$venv/bin/python" -I -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("migr8") is not None)' \
+                || fail "[zipapp-$profile] migr8 is already installed"
+            check_offline "zipapp-$profile" "$profile" "$venv/bin/python" -I "$zipapp"
+        fi
     fi
     "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps "$wheel" \
         || fail "[$profile] pip install --no-deps $(basename "$wheel")"
@@ -213,7 +226,7 @@ EOF
 # Assert a `status --json` report: initialized, nothing pending, every manifest
 # entry SUCCESS and recorded by this version.
 check_status_json() { # check_status_json PROFILE REPORT MANIFEST
-    "$venv/bin/python" - "$2" "$3" "$version" <<'EOF' || fail "[$1] status --json after migrate"
+    "$python" -I -S - "$2" "$3" "$version" <<'EOF' || fail "[$1] status --json after migrate"
 import json
 import sys
 import tomllib
@@ -236,40 +249,44 @@ EOF
 # One example from empty namespace to validated history: status reports the
 # namespace uninitialized (exit 6), then migrate, validate and status --json.
 # PASSWORD is empty for SQLite.
-run_example() { # run_example PROFILE LABEL DIR PASSWORD SECS
+run_example() { # run_example PROFILE LABEL DIR PASSWORD SECS [COMMAND ...]
     local profile="$1" label="$2" dir="$3" password="$4" secs="$5" rc
+    shift 5
+    if [ "$#" -eq 0 ]; then set -- "$venv/bin/migr8"; fi
     local -a env_cmd=(env)
     [ -z "$password" ] || env_cmd=(env "MIGR8_PASSWORD=$password")
     cd "$dir"
     rc=0
-    bounded "$secs" "${env_cmd[@]}" "$venv/bin/migr8" status >"$work/status0.out" 2>&1 || rc=$?
+    bounded "$secs" "${env_cmd[@]}" "$@" status >"$work/status0.out" 2>&1 || rc=$?
     if [ "$rc" -ne 6 ]; then
         cat "$work/status0.out" >&2
         fail "[$profile] $label: status before migrate exited $rc, expected 6 (not" \
             "initialized); a live run needs a reachable server and a freshly provisioned schema"
     fi
     ok "[$profile] $label: status reports the namespace uninitialized (exit 6)"
-    bounded "$secs" "${env_cmd[@]}" "$venv/bin/migr8" migrate >"$work/migrate.out" 2>&1 \
+    bounded "$secs" "${env_cmd[@]}" "$@" migrate >"$work/migrate.out" 2>&1 \
         || { cat "$work/migrate.out" >&2; fail "[$profile] $label: migrate"; }
     ok "[$profile] $label: migrate exits 0 ($(grep -c '^applied ' "$work/migrate.out") applied)"
-    bounded "$secs" "${env_cmd[@]}" "$venv/bin/migr8" validate >"$work/validate.out" 2>&1 \
+    bounded "$secs" "${env_cmd[@]}" "$@" validate >"$work/validate.out" 2>&1 \
         || { cat "$work/validate.out" >&2; fail "[$profile] $label: validate"; }
     ok "[$profile] $label: validate exits 0"
-    bounded "$secs" "${env_cmd[@]}" "$venv/bin/migr8" status --json >"$work/status.json" \
+    bounded "$secs" "${env_cmd[@]}" "$@" status --json >"$work/status.json" \
         || fail "[$profile] $label: status --json"
     check_status_json "$profile" "$work/status.json" "$dir/manifest.toml"
     ok "[$profile] $label: status --json: every migration SUCCESS, recorded by $version"
     cd "$work"
 }
 
-check_offline() { # check_offline PROFILE ENGINE
-    local dir="$work/offline-$1-$2"
-    copy_example "$2" "$dir"
+check_offline() { # check_offline PROFILE ENGINE [COMMAND ...]
+    local profile="$1" engine="$2" dir="$work/offline-$1-$2"
+    shift 2
+    if [ "$#" -eq 0 ]; then set -- "$venv/bin/migr8"; fi
+    copy_example "$engine" "$dir"
     cd "$dir"
-    bounded 60 "$venv/bin/migr8" validate --offline >"$work/offline.out" 2>&1 \
-        || { cat "$work/offline.out" >&2; fail "[$1] validate --offline on the $2 example"; }
+    bounded 60 "$@" validate --offline >"$work/offline.out" 2>&1 \
+        || { cat "$work/offline.out" >&2; fail "[$profile] validate --offline on the $engine example"; }
     cd "$work"
-    ok "[$1] validate --offline on the $2 example exits 0"
+    ok "[$profile] validate --offline on the $engine example exits 0"
 }
 
 # Without the driver, the adapter refuses with exit 1 and names it.
@@ -351,6 +368,21 @@ check_live() { # check_live PROFILE
     run_example "$profile" "the $profile example on $dsn as $user, schema $schema" \
         "$dir" "$password" 300
 }
+
+if [ -n "$zipapp" ]; then
+    echo "== zipapp"
+    "$python" -I -S "$repo/scripts/build_zipapp.py" --verify "$wheel" "$zipapp" \
+        || fail "[zipapp] wheel payload comparison"
+    ok "[zipapp] contains the exact wheel payload and entry point"
+    said="$(bounded 60 "$python" -I -S "$zipapp" --version)" || fail "[zipapp] --version"
+    [ "$said" = "migr8 $version" ] || fail "[zipapp] --version printed: $said"
+    ok "[zipapp] --version prints: $said"
+    bounded 60 "$python" -I -S "$zipapp" --help >"$work/help.out" || fail "[zipapp] --help"
+    grep -q '^usage: migr8 ' "$work/help.out" || fail "[zipapp] --help lacks usage"
+    ok "[zipapp] --help prints migr8 usage"
+    copy_example sqlite "$work/zipapp-sqlite"
+    run_example zipapp "examples/sqlite" "$work/zipapp-sqlite" "" 120 "$python" -I -S "$zipapp"
+fi
 
 for profile in base oracle postgres mysql mariadb; do
     echo "== profile $profile"

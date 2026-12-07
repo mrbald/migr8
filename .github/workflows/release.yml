@@ -6,14 +6,16 @@
 # Nothing is published that did not pass the whole CI gate list and the
 # installed-artifact smoke test. `gates` calls ci.yml, which runs the full suite
 # against the four database services. `build` checks the tag, builds the sdist
-# and the wheel, and exports the runtime dependency set of each extra from
-# uv.lock with hashes. `smoke` starts fresh services with
+# and the wheel, produces the standalone zipapp from that wheel, and exports
+# the runtime dependency set of each extra from uv.lock with hashes.
+# `smoke` starts fresh services with
 # testenv/dbctl.sh, records their versions, and runs scripts/release_smoke.sh on
 # the files `build` uploaded: the base wheel against the SQLite example, and
 # the wheel with each extra against its live server in a schema of its own.
-# `publish` uploads those same files and `release-assets` attaches them, with
-# the dependency sets, the server versions and SHA256SUMS, to the GitHub
-# release.
+# The zipapp runs SQLite and validates each server example offline with the
+# corresponding driver closure. `publish` uploads the wheel and sdist to
+# PyPI. `release-assets` attaches both distributions, the zipapp, the driver
+# closures, the server versions and SHA256SUMS to the GitHub release.
 #
 # The release jobs keep no git credentials and use no uv cache, so nothing a
 # cache or an earlier step left behind reaches the candidate.
@@ -101,6 +103,11 @@ jobs:
           test -f "dist/migr8-$version-py3-none-any.whl"
       # twine is pinned: a check that moves with the tool is not a gate.
       - run: uvx twine==7.0.0 check --strict dist/*
+      - name: build the standalone archive from the candidate wheel
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 -- python -I -S scripts/build_zipapp.py \
+            "dist/migr8-$version-py3-none-any.whl" "zipapp/migr8-$version.pyz"
       # The base profile has no runtime dependencies. Each extra's set is the
       # closure gates tested (ci.yml syncs with --locked), with every version
       # pinned and hashed: pinning migr8 alone does not freeze an open-ended
@@ -118,6 +125,7 @@ jobs:
           path: |
             dist/
             exports/
+            zipapp/
           if-no-files-found: error
 
   smoke:
@@ -187,7 +195,13 @@ jobs:
           set -euo pipefail
           PYTHON="$(uv python find --managed-python 3.12)"
           export PYTHON
-          bash scripts/release_smoke.sh candidate/dist candidate/exports
+          shopt -s nullglob
+          zipapps=(candidate/zipapp/*.pyz)
+          if [ "${#zipapps[@]}" -ne 1 ]; then
+            echo "::error::expected one standalone candidate archive"
+            exit 1
+          fi
+          MIGR8_SMOKE_PYZ="${zipapps[0]}" bash scripts/release_smoke.sh candidate/dist candidate/exports
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: servers
@@ -215,7 +229,7 @@ jobs:
         with:
           name: candidate
           path: candidate
-      # the smoked files, nothing rebuilt; exports/ stays off PyPI
+      # Upload the smoked wheel and sdist directly from the candidate.
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: candidate/dist/
@@ -248,7 +262,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir assets
-          cp candidate/dist/* candidate/exports/* servers/versions.txt assets/
+          cp candidate/dist/* candidate/zipapp/* candidate/exports/* servers/versions.txt assets/
           cd assets
           sha256sum -- * > ../SHA256SUMS
           mv ../SHA256SUMS .

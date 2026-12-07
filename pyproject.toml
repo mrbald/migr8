@@ -89,7 +89,7 @@ include = [
   "testenv",
   "deploy",
   "migr8",
-  "scripts/check_installed_licenses.py",
+  "scripts",
 ]
 
 [tool.ruff]

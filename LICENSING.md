@@ -22,7 +22,8 @@ Operational requirements:
    non-functional boilerplate. Do not add headers.
 4. Dependency audit (2026-12-08, license metadata and notices from the locked
    Python distributions). The base install uses the standard library. The
-   database extras install drivers separately from the migr8 wheel and sdist.
+   database extras install drivers separately. The migr8 wheel, sdist and
+   standalone zipapp carry migr8 and its license notices.
 
    | Dependency | Extra | License | Position |
    |---|---|---|---|
