@@ -1,0 +1,9 @@
+[database]
+adapter = "mysql"
+dsn = "127.0.0.1:13306"
+user = "migr8_test"
+target_schema = "migr8_test"
+
+[lock]
+provider = "named"
+timeout_seconds = 10

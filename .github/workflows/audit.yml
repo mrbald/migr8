@@ -2,7 +2,7 @@
 # `uv export` pins the exact transitive closure and `--no-deps` audits precisely
 # that set with no re-resolution. `--all-extras` is what makes this meaningful
 # here: the package has no required runtime dependencies, and everything worth
-# auditing (the Oracle and PostgreSQL drivers) lives in an optional extra.
+# auditing (the database drivers and their dependencies) lives in optional extras.
 # The weekly schedule catches advisories published between pushes.
 # README's "vulnerabilities" brick badges this workflow.
 

@@ -4,18 +4,18 @@
 #   scripts/release_smoke.sh <dist-dir> <exports-dir>
 #
 # <dist-dir> holds exactly one wheel and one sdist (`uv build --sdist`, then
-# `uv build --wheel`). <exports-dir> holds runtime-oracle.txt and
-# runtime-postgres.txt (`uv export`, hashes included). The base profile has no
+# `uv build --wheel`). <exports-dir> holds runtime-<extra>.txt for each
+# database extra (`uv export`, hashes included). The base profile has no
 # runtime dependencies, so it has no file.
 #
-# For each profile, base, oracle and postgres, the script makes a fresh venv,
+# For the base profile and each extra, the script makes a fresh venv,
 # installs the profile's exported closure with --require-hashes, then the wheel
 # with --no-deps, and drives the installed `migr8` from a scratch directory with
 # PYTHONPATH unset. Inputs are copies of the checkout's examples/; code never
 # comes from the checkout. Last, it rebuilds a wheel from the sdist and compares
 # the two payloads.
 #
-# base runs the SQLite example end to end. oracle and postgres run their
+# base runs the SQLite example end to end. The database extras run their
 # example's offline validation, and a full migrate against a live server when
 # the profile's variables are set. A live run needs a freshly provisioned, empty
 # schema; the script fails on a namespace that is already initialized.
@@ -31,6 +31,8 @@
 #   MIGR8_SMOKE_PG_USER
 #   MIGR8_SMOKE_PG_PASSWORD
 #   MIGR8_SMOKE_PG_SCHEMA        target schema
+#   MIGR8_SMOKE_MYSQL_{DSN,USER,PASSWORD,SCHEMA}     MySQL host:port and credentials
+#   MIGR8_SMOKE_MARIADB_{DSN,USER,PASSWORD,SCHEMA}   MariaDB host:port and credentials
 #   MIGR8_SMOKE_REQUIRE_LIVE     set to 1 to fail where a live run would skip
 #
 # A live profile with none of its variables set prints one "SKIP:" line and the
@@ -105,7 +107,10 @@ venv=""
 # Copy an example into the scratch directory, without anything a local run
 # left in the checkout's copy.
 copy_example() { # copy_example ENGINE DEST
-    cp -R "$repo/examples/$1" "$2"
+    local example="$1"
+    if [ "$example" = mariadb ]; then example=mysql; fi
+    cp -R "$repo/examples/$example" "$2"
+    if [ "$1" = mariadb ]; then cp "$2/mariadb.toml" "$2/migr8.toml"; fi
     rm -rf "$2/build"
     find "$2" -name __pycache__ -prune -exec rm -rf {} +
 }
@@ -179,16 +184,16 @@ installed = {canonical(d.metadata["Name"]) for d in distributions()}
 foreign = sorted(installed - allowed)
 if foreign:
     sys.exit(f"installed beyond migr8, pip and the closure: {foreign}")
-drivers = {"oracle": "oracledb", "postgres": "psycopg"}
-for owner, module in drivers.items():
+drivers = {"oracle": "oracledb", "postgres": "psycopg", "mysql": "pymysql", "mariadb": "pymysql"}
+driver = drivers.get(profile, "no driver")
+for module in sorted(set(drivers.values())):
     present = importlib.util.find_spec(module) is not None
-    if present != (owner == profile):
+    if present != (module == driver):
         sys.exit(f"{module} {'present' if present else 'absent'} in the {profile} profile")
 for tool in ("pytest", "ruff", "mypy", "ty", "coverage", "hatchling"):
     if importlib.util.find_spec(tool) is not None or canonical(tool) in installed:
         sys.exit(f"{tool} is installed in the {profile} profile")
 source = f"migr8, pip and runtime-{profile}.txt" if closure else "migr8 and pip"
-driver = drivers.get(profile, "no driver")
 print(
     f"ok: {tag} installed set is {source} ({len(installed)} distributions; "
     f"{driver}); no foreign driver or dev tool"
@@ -262,9 +267,9 @@ check_offline() { # check_offline PROFILE ENGINE
     copy_example "$2" "$dir"
     cd "$dir"
     bounded 60 "$venv/bin/migr8" validate --offline >"$work/offline.out" 2>&1 \
-        || { cat "$work/offline.out" >&2; fail "[$1] validate --offline on examples/$2"; }
+        || { cat "$work/offline.out" >&2; fail "[$1] validate --offline on the $2 example"; }
     cd "$work"
-    ok "[$1] validate --offline on examples/$2 exits 0"
+    ok "[$1] validate --offline on the $2 example exits 0"
 }
 
 # Without the driver, the adapter refuses with exit 1 and names it.
@@ -274,10 +279,10 @@ check_missing_driver() { # check_missing_driver PROFILE ENGINE DRIVER
     cd "$dir"
     bounded 60 "$venv/bin/migr8" validate --offline >"$work/missing.out" 2>&1 || rc=$?
     cd "$work"
-    [ "$rc" -eq 1 ] || { cat "$work/missing.out" >&2; fail "[$1] examples/$2 exited $rc, expected 1"; }
+    [ "$rc" -eq 1 ] || { cat "$work/missing.out" >&2; fail "[$1] the $2 example exited $rc, expected 1"; }
     grep -q "the $2 adapter requires $3" "$work/missing.out" \
-        || fail "[$1] examples/$2 refusal text: $(cat "$work/missing.out")"
-    ok "[$1] examples/$2 is refused with exit 1: the $2 adapter requires $3"
+        || fail "[$1] the $2 example refusal text: $(cat "$work/missing.out")"
+    ok "[$1] the $2 example is refused with exit 1: the $2 adapter requires $3"
 }
 
 # Point a copy of the example at the live server. Values are written as TOML
@@ -305,7 +310,7 @@ EOF
 
 # The live run, or a SKIP line when none of the profile's variables are set.
 check_live() { # check_live PROFILE
-    local profile="$1" dsn user password schema names
+    local profile="$1" dsn user password schema names prefix
     case "$profile" in
         oracle)
             names="MIGR8_SMOKE_ORACLE_DSN MIGR8_SMOKE_ORACLE_USER MIGR8_SMOKE_ORACLE_PASSWORD"
@@ -314,12 +319,19 @@ check_live() { # check_live PROFILE
             password="${MIGR8_SMOKE_ORACLE_PASSWORD:-}"
             schema="$user"
             ;;
-        postgres)
-            names="MIGR8_SMOKE_PG_DSN MIGR8_SMOKE_PG_USER MIGR8_SMOKE_PG_PASSWORD MIGR8_SMOKE_PG_SCHEMA"
-            dsn="${MIGR8_SMOKE_PG_DSN:-}"
-            user="${MIGR8_SMOKE_PG_USER:-}"
-            password="${MIGR8_SMOKE_PG_PASSWORD:-}"
-            schema="${MIGR8_SMOKE_PG_SCHEMA:-}"
+        postgres|mysql|mariadb)
+            case "$profile" in
+                postgres) prefix=MIGR8_SMOKE_PG ;;
+                mysql) prefix=MIGR8_SMOKE_MYSQL ;;
+                mariadb) prefix=MIGR8_SMOKE_MARIADB ;;
+            esac
+            local dsn_var="${prefix}_DSN" user_var="${prefix}_USER"
+            local password_var="${prefix}_PASSWORD" schema_var="${prefix}_SCHEMA"
+            names="$dsn_var $user_var $password_var $schema_var"
+            dsn="${!dsn_var:-}"
+            user="${!user_var:-}"
+            password="${!password_var:-}"
+            schema="${!schema_var:-}"
             ;;
     esac
     local name set=0 unset=0
@@ -336,11 +348,11 @@ check_live() { # check_live PROFILE
     local dir="$work/live-$profile"
     copy_example "$profile" "$dir"
     point_config "$dir/migr8.toml" "$dsn" "$user" "$schema"
-    run_example "$profile" "examples/$profile on $dsn as $user, schema $schema" \
+    run_example "$profile" "the $profile example on $dsn as $user, schema $schema" \
         "$dir" "$password" 300
 }
 
-for profile in base oracle postgres; do
+for profile in base oracle postgres mysql mariadb; do
     echo "== profile $profile"
     check_install "$profile"
     case "$profile" in
@@ -349,6 +361,8 @@ for profile in base oracle postgres; do
             run_example base "examples/sqlite" "$work/sqlite" "" 120
             check_missing_driver base oracle python-oracledb
             check_missing_driver base postgres psycopg
+            check_missing_driver base mysql PyMySQL
+            check_missing_driver base mariadb PyMySQL
             ;;
         oracle)
             check_offline oracle oracle
@@ -359,6 +373,10 @@ for profile in base oracle postgres; do
             check_offline postgres postgres
             check_missing_driver postgres oracle python-oracledb
             check_live postgres
+            ;;
+        mysql|mariadb)
+            check_offline "$profile" "$profile"
+            check_live "$profile"
             ;;
     esac
 done

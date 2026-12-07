@@ -23,7 +23,7 @@ WORKDIR /opt/migr8
 COPY pyproject.toml README.md LICENSE LICENSING.md COMMERCIAL.md ./
 COPY src ./src
 COPY scripts/check_installed_licenses.py /tmp/check_installed_licenses.py
-RUN pip install --no-compile '.[oracle,postgres]' \
+RUN pip install --no-compile '.[oracle,postgres,mysql,mariadb]' \
     && python /tmp/check_installed_licenses.py . \
     && rm /tmp/check_installed_licenses.py
 

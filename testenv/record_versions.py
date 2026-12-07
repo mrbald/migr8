@@ -8,6 +8,7 @@ import platform
 import sqlite3
 import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError, version
 
 
 def run(args: list[str]) -> str:
@@ -59,6 +60,10 @@ def main() -> int:
         record("psycopg        ", psycopg.__version__)
     except ImportError:
         record("psycopg        ", "NOT INSTALLED")
+    try:
+        record("PyMySQL        ", version("PyMySQL"))
+    except PackageNotFoundError:
+        record("PyMySQL        ", "NOT INSTALLED")
     record("docker cli     ", run(["docker", "--version"]))
     # The CLI version says nothing about what ran the containers. The engine
     # behind the current context does, and it differs between a CI runner
@@ -67,21 +72,19 @@ def main() -> int:
     record("engine         ", run(["docker", "info", "--format", engine_format]))
     record("docker context ", run(["docker", "context", "show"]))
     print()
-    # Read the reference off the running container rather than naming a tag
-    # here. compose.yaml pins each image as tag@sha256:..., and a host that
-    # pulled that pinned reference has no bare tag to inspect -- which is every
-    # clean runner, so the tag lookup reported nothing exactly where the
-    # evidence mattered most. This also keeps one source of truth: whatever
-    # compose started is what gets recorded. podman's API reports the reference
-    # as a canonical name@sha256 without the tag; the digest is the evidence
-    # either way.
-    for container in ("migr8-oracle", "migr8-postgres"):
-        ref = run(["docker", "inspect", container, "--format", "{{.Config.Image}}"])
+    # Resolve the running container's image ID. The Docker API may return only
+    # a mutable tag for Config.Image when the content was already cached.
+    for container in ("migr8-oracle", "migr8-postgres", "migr8-mysql", "migr8-mariadb"):
+        ref = run(["docker", "inspect", container, "--format", "{{.Image}}"])
         print(f"container       : {container}")
-        record("  image        ", ref)
         if ref.startswith("<unavailable"):
+            record("  image        ", ref)
             record("  architecture ", "<unavailable: no image reference>")
             continue
+        record(
+            "  image        ",
+            run(["docker", "image", "inspect", ref, "--format", "{{json .RepoDigests}}"]),
+        )
         record(
             "  architecture ",
             run(["docker", "image", "inspect", ref, "--format", "{{.Architecture}}"]),
@@ -119,6 +122,29 @@ def main() -> int:
             record("postgres server", str(row[0]))
     except Exception as exc:
         record("postgres server", f"NOT RUN ({type(exc).__name__}: {exc})")
+
+    for engine, port in (("mysql", 13306), ("mariadb", 13307)):
+        prefix = f"MIGR8_{engine.upper()}"
+        try:
+            import pymysql
+
+            with (
+                pymysql.connect(
+                    host="127.0.0.1",
+                    port=int(os.environ.get(f"{prefix}_PORT", port)),
+                    user=os.environ.get(f"{prefix}_USER", "migr8_test"),
+                    password=os.environ.get(f"{prefix}_PASSWORD", "migr8_test"),
+                    database=os.environ.get(f"{prefix}_DB", "migr8_test"),
+                    connect_timeout=5,
+                ) as conn,
+                conn.cursor() as cursor,
+            ):
+                cursor.execute("SELECT VERSION()")
+                result = cursor.fetchone()
+                assert result is not None
+                record(f"{engine} server", str(result[0]))
+        except Exception as exc:
+            record(f"{engine} server", f"NOT RUN ({type(exc).__name__}: {exc})")
 
     if INCOMPLETE:
         print()

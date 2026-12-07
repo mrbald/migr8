@@ -7,16 +7,16 @@ Releases are tag-driven. A push of a tag that matches `v*` starts
 runs the whole CI workflow as its first job, the live-database suite included.
 It checks that the tag is annotated and names `TOOL_VERSION` from
 `src/migr8/version.py`, builds the sdist and the wheel, and exports the runtime
-dependency set of the `oracle` and `postgres` extras from `uv.lock` with hashes.
+dependency set of each database extra from `uv.lock` with hashes.
 The base profile has no runtime dependencies. It then smoke-tests the installed
 wheel with [`scripts/release_smoke.sh`](../scripts/release_smoke.sh): without an
-extra against the SQLite example, and with each extra against a live Oracle or
-PostgreSQL server in a schema of its own. It publishes only the files the smoke
+extra against SQLite, and with each extra against Oracle, PostgreSQL, MySQL or
+MariaDB in a dedicated test namespace. It publishes only the files the smoke
 installed. Publication uses trusted publishing (OIDC) in the `pypi`
 environment; the repository holds no PyPI token. The environment has no
 required reviewer, so a tag push publishes without a further click. The GitHub
 release that follows carries the sdist, the wheel,
-`runtime-oracle.txt`, `runtime-postgres.txt`, `versions.txt` (the servers the
+one `runtime-<extra>.txt` per database extra, `versions.txt` (the servers the
 smoke ran against) and `SHA256SUMS`. The workflow's header comment lists its
 jobs and records the one-time trusted-publisher setup on pypi.org.
 
@@ -70,8 +70,9 @@ The smoke test also runs locally, on macOS or Linux, against a local build.
 rm -rf dist
 uv build --sdist && uv build --wheel
 exports="$(mktemp -d)"
-uv export --frozen --no-dev --no-emit-project --extra oracle -o "$exports/runtime-oracle.txt"
-uv export --frozen --no-dev --no-emit-project --extra postgres -o "$exports/runtime-postgres.txt"
+for engine in oracle postgres mysql mariadb; do
+  uv export --locked --no-dev --no-emit-project --extra "$engine" -o "$exports/runtime-$engine.txt"
+done
 PYTHON="$(uv python find 3.12)" bash scripts/release_smoke.sh dist "$exports"
 ```
 
@@ -94,6 +95,13 @@ export MIGR8_SMOKE_PG_DSN="host=127.0.0.1 port=15433 dbname=migr8_test" \
   MIGR8_SMOKE_PG_USER=migr8_test MIGR8_SMOKE_PG_PASSWORD=migr8_pg_test \
   MIGR8_SMOKE_PG_SCHEMA=migr8_smoke
 ```
+
+For MySQL and MariaDB, supply an empty database and an account with privileges
+on that database. Set `MIGR8_SMOKE_MYSQL_DSN` to `127.0.0.1:13306` and set
+`MIGR8_SMOKE_MYSQL_USER`, `MIGR8_SMOKE_MYSQL_PASSWORD` and
+`MIGR8_SMOKE_MYSQL_SCHEMA`. Use the corresponding `MIGR8_SMOKE_MARIADB_*`
+variables with port 13307. The release job uses freshly initialized services.
+Set `MIGR8_SMOKE_REQUIRE_LIVE=1` to require all four.
 
 Then tag that commit and push the tag. The first `-m` is the summary. The
 others are the release note's body, one paragraph per question, in this order:

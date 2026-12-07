@@ -17,7 +17,8 @@ from .errors import ConfigError
 PASSWORD_ENV = "MIGR8_PASSWORD"
 DEFAULT_CONFIG_NAME = "migr8.toml"
 
-_TOP_LEVEL_KEYS = frozenset({"database", "lock", "oracle", "postgres", "sqlite"})
+_ADAPTER_SECTIONS = ("oracle", "postgres", "sqlite", "mysql", "mariadb")
+_TOP_LEVEL_KEYS = frozenset(("database", "lock", *_ADAPTER_SECTIONS))
 _DATABASE_KEYS = frozenset({"adapter", "dsn", "user", "target_schema", "path"})
 _LOCK_KEYS = frozenset({"provider", "package", "id", "timeout_seconds"})
 
@@ -101,10 +102,10 @@ def load(config_path: Path) -> Config:
             candidate = (path.parent / candidate).resolve(strict=False)
         database_path = candidate
 
-    lock = _build_lock(document.get("lock"), path)
+    lock = _build_lock(document.get("lock"), path, named_default=adapter in ("mysql", "mariadb"))
 
     options: dict[str, object] = {}
-    for table_name in ("oracle", "postgres", "sqlite"):
+    for table_name in _ADAPTER_SECTIONS:
         section = document.get(table_name)
         if section is None:
             continue
@@ -124,8 +125,10 @@ def load(config_path: Path) -> Config:
     )
 
 
-def _build_lock(section: object, path: Path) -> LockConfig:
+def _build_lock(section: object, path: Path, *, named_default: bool = False) -> LockConfig:
     if section is None:
+        if named_default:
+            return LockConfig("named", 0)
         raise ConfigError(f"configuration {path} is missing the [lock] table")
     if not isinstance(section, dict):
         raise ConfigError("[lock] must be a table")
@@ -133,8 +136,10 @@ def _build_lock(section: object, path: Path) -> LockConfig:
     if unknown:
         raise ConfigError(f"[lock] has unknown keys: {', '.join(unknown)}")
 
-    provider = _require_str(section.get("provider"), "lock.provider")
-    timeout = section.get("timeout_seconds")
+    provider = _require_str(
+        section.get("provider", "named" if named_default else None), "lock.provider"
+    )
+    timeout = section.get("timeout_seconds", 0 if named_default else None)
     if timeout is None:
         raise ConfigError("lock.timeout_seconds is required")
     timeout = _require_int(timeout, "lock.timeout_seconds")

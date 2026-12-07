@@ -1,7 +1,7 @@
 [project]
 name = "migr8"
 dynamic = ["version"]
-description = "Database migration engine for Oracle, PostgreSQL and SQLite: ordered SQL and Python migrations, atomic and restartable execution, explicit roll-forward recovery."
+description = "Run ordered SQL and Python migrations on Oracle, PostgreSQL, MySQL, MariaDB and SQLite, with atomic execution and restartable batches."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
@@ -13,6 +13,8 @@ keywords = [
   "schema",
   "oracle",
   "postgresql",
+  "mysql",
+  "mariadb",
   "sql",
   "devops",
 ]
@@ -36,6 +38,8 @@ dependencies = []
 [project.optional-dependencies]
 oracle = ["oracledb>=3.4.0"]
 postgres = ["psycopg[binary]>=3.2.0"]
+mysql = ["PyMySQL[rsa]>=1.2.4"]
+mariadb = ["PyMySQL[rsa]>=1.2.4"]
 
 [project.urls]
 Repository = "https://github.com/mrbald/migr8"
@@ -55,10 +59,11 @@ dev = [
   "ruff>=0.15",
   "mypy>=1.18",
   "ty==1.2.0",
-  # Both drivers, so the type gate and the live suites see the real modules
-  # rather than a missing-import stub.
+  # Type-check and run the live suites with the optional drivers installed.
   "oracledb>=3.4.0",
   "psycopg[binary]>=3.2.0",
+  "PyMySQL[rsa]>=1.2.4",
+  "types-pymysql>=1.2.4.20261204",
 ]
 
 [build-system]
@@ -137,6 +142,8 @@ addopts = "-ra --strict-markers"
 markers = [
   "sqlite: real SQLite adapter tests (no database service required)",
   "postgres: requires a live disposable PostgreSQL test service",
+  "mysql: requires a live disposable MySQL test service",
+  "mariadb: requires a live disposable MariaDB test service",
   "oracle: requires a live disposable Oracle test service",
   "slow: long-running acceptance scenarios",
 ]

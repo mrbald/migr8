@@ -2,7 +2,7 @@
 
 Adapters are looked up by the explicit ``database.adapter`` name.  There is no
 plugin discovery: the supported set is this list.  Optional drivers are imported
-lazily so the SQLite adapter works without either database driver installed.
+lazily so the SQLite adapter works without an external database driver.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from ..config import Config
 from ..errors import UnsupportedCapabilityError, UsageError
 from .base import Adapter
 
-SUPPORTED = ("oracle", "postgres", "sqlite")
+SUPPORTED = ("oracle", "postgres", "sqlite", "mysql", "mariadb")
 
 #: Names this tool once used, and what an operator has to do about each.  A
 #: retired name is refused by name rather than falling through to the generic
@@ -53,6 +53,12 @@ def create(config: Config) -> Adapter:
                 f"the oracle adapter requires python-oracledb: {exc}"
             ) from exc
         return OracleAdapter(config)
+    if name in ("mysql", "mariadb"):
+        try:
+            from .mysql import MariadbAdapter, MysqlAdapter
+        except ImportError as exc:
+            raise UnsupportedCapabilityError(f"the {name} adapter requires PyMySQL: {exc}") from exc
+        return MysqlAdapter(config) if name == "mysql" else MariadbAdapter(config)
     raise UsageError(
         f"unsupported database.adapter {name!r}; supported adapters are {', '.join(SUPPORTED)}"
     )

@@ -30,7 +30,7 @@ The image bakes in **both the tool and the migrations**:
 
 ```dockerfile
 COPY src ./src                 # the engine
-RUN pip install '.[oracle,postgres]'
+RUN pip install '.[oracle,postgres,mysql,mariadb]'
 COPY examples ./examples       # the migrations
 ```
 

@@ -99,7 +99,7 @@ def test_missing_manifest_is_a_usage_error(project):
 
 def test_unknown_adapter_is_a_usage_error(project):
     (project / "bad.toml").write_text(
-        '[database]\nadapter = "mysql"\n\n[lock]\nprovider = "x"\ntimeout_seconds = 1\n'
+        '[database]\nadapter = "unknown-engine"\n\n[lock]\nprovider = "x"\ntimeout_seconds = 1\n'
     )
     result = cli(["status", "--config", "bad.toml"], project)
     assert result.returncode == Exit.USAGE

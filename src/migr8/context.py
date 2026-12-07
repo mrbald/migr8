@@ -26,7 +26,6 @@ from .latch import LatchState, RunLatch
 from .manifest import Mode
 from .model import PROGRESS_KEY_MAX_CHARS, PROGRESS_VALUE_MAX_BYTES, CapturedUnit
 from .paths import check_relative_path
-from .sqltext import normalize
 from .testing import hooks
 
 LOGGER = logging.getLogger("migr8.migration")
@@ -69,6 +68,30 @@ def transaction_violation(
             migration_id=migration_id,
         )
     )
+
+
+def check_atomic_continuity(
+    adapter: Adapter, latch: RunLatch, *, migration_id: str, before: str
+) -> None:
+    if not adapter.guards_atomic_calls:
+        return
+    state = adapter.batch_transaction_state()
+    if state is BatchTransactionState.ROLLED_BACK:
+        raise latch.latch_failure(
+            MigrationFailedError(
+                f"the database rolled back the atomic transaction before {before}",
+                phase="migration_execution",
+                migration_id=migration_id,
+            )
+        )
+    if state is BatchTransactionState.ENDED:
+        raise transaction_violation(
+            latch,
+            migration_id=migration_id,
+            detail=f"the atomic transaction ended before {before}",
+            outcome="No success row was written.",
+            phase="transaction_identity",
+        )
 
 
 def check_transaction_identity(
@@ -149,6 +172,10 @@ class _BaseContext:
         latches a contract violation (exit 8).
         """
         self._latch.check()
+        if self._mode is Mode.ATOMIC:
+            check_atomic_continuity(
+                self._adapter, self._latch, migration_id=self.migration_id, before=operation
+            )
         if not self._in_batch:
             return
         state = self._adapter.batch_transaction_state()
@@ -165,7 +192,7 @@ class _BaseContext:
 
     def _prepare(self, sql: str, operation: str):
         self._admit_call(operation)
-        statement = normalize(sql)
+        statement = self._adapter.normalize_sql(sql)
         self._adapter.admit_statement(statement, mode=self._mode, in_batch=self._in_batch)
         return statement
 
@@ -521,7 +548,7 @@ class RestartableContext(_BaseContext):
                 "ctx.ddl() is not available inside a ctx.transaction() block",
                 migration_id=self.migration_id,
             )
-        statement = normalize(sql)
+        statement = self._adapter.normalize_sql(sql)
         self._adapter.admit_ddl(statement)
         if self._adapter.has_open_transaction():
             raise UsageError(

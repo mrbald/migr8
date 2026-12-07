@@ -5,9 +5,9 @@
 #
 # Nothing is published that did not pass the whole CI gate list and the
 # installed-artifact smoke test. `gates` calls ci.yml, which runs the full suite
-# against live Oracle and PostgreSQL. `build` checks the tag, builds the sdist
+# against the four database services. `build` checks the tag, builds the sdist
 # and the wheel, and exports the runtime dependency set of each extra from
-# uv.lock with hashes. `smoke` starts its own Oracle and PostgreSQL with
+# uv.lock with hashes. `smoke` starts fresh services with
 # testenv/dbctl.sh, records their versions, and runs scripts/release_smoke.sh on
 # the files `build` uploaded: the base wheel against the SQLite example, and
 # the wheel with each extra against its live server in a schema of its own.
@@ -109,8 +109,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir exports
-          uv export --frozen --no-dev --no-emit-project --extra oracle -o exports/runtime-oracle.txt
-          uv export --frozen --no-dev --no-emit-project --extra postgres -o exports/runtime-postgres.txt
+          for engine in oracle postgres mysql mariadb; do
+            uv export --locked --no-dev --no-emit-project --extra "$engine" -o "exports/runtime-$engine.txt"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate
@@ -143,9 +144,9 @@ jobs:
           name: candidate
           path: candidate
       # dbctl.sh and the provisioning scripts run on .venv/bin/python and need
-      # both drivers. migr8 itself stays out of .venv.
+      # the database drivers. migr8 itself stays out of .venv.
       - run: uv sync --locked --all-extras --no-install-project
-      - name: start Oracle and PostgreSQL
+      - name: start database services
         run: testenv/dbctl.sh up
       - name: record the server versions the smoke runs against
         run: |
@@ -174,6 +175,14 @@ jobs:
           MIGR8_SMOKE_PG_USER: migr8_test
           MIGR8_SMOKE_PG_PASSWORD: migr8_pg_test
           MIGR8_SMOKE_PG_SCHEMA: migr8_smoke
+          MIGR8_SMOKE_MYSQL_DSN: 127.0.0.1:13306
+          MIGR8_SMOKE_MYSQL_USER: migr8_test
+          MIGR8_SMOKE_MYSQL_PASSWORD: migr8_test
+          MIGR8_SMOKE_MYSQL_SCHEMA: migr8_test
+          MIGR8_SMOKE_MARIADB_DSN: 127.0.0.1:13307
+          MIGR8_SMOKE_MARIADB_USER: migr8_test
+          MIGR8_SMOKE_MARIADB_PASSWORD: migr8_test
+          MIGR8_SMOKE_MARIADB_SCHEMA: migr8_test
         run: |
           set -euo pipefail
           PYTHON="$(uv python find --managed-python 3.12)"
@@ -233,7 +242,7 @@ jobs:
         with:
           name: servers
           path: servers
-      # versions.txt names the Oracle and PostgreSQL servers the smoke ran the
+      # versions.txt names the database servers the smoke ran the
       # installed wheel against.
       - name: assets and SHA256SUMS
         run: |

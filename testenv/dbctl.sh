@@ -24,6 +24,8 @@ fi
 : "${POSTGRES_HOST_PORT:=15433}"
 export ORACLE_SYS_PASSWORD ORACLE_HOST_PORT ORACLE_TEST_USER ORACLE_TEST_PASSWORD
 export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB POSTGRES_HOST_PORT
+: "${MIGR8_MYSQL_PORT:=13306}" "${MIGR8_MARIADB_PORT:=13307}"
+export MIGR8_MYSQL_PORT MIGR8_MARIADB_PORT
 
 # One resolved endpoint pair for everything below. The provisioning scripts
 # honour an inherited ORACLE_DSN or PG_CONNINFO, while the suite always connects
@@ -76,29 +78,38 @@ wait_healthy() {
 cmd_up() {
   check_runtime
   "${COMPOSE[@]}" up -d "$@"
-  local ok=0
-  if [[ $# -eq 0 || " $* " == *" postgres "* ]]; then
-    wait_healthy migr8-postgres 300 || ok=1
-  fi
-  if [[ $# -eq 0 || " $* " == *" oracle "* ]]; then
-    wait_healthy migr8-oracle 900 || ok=1
-  fi
-  (( ok == 0 )) || die "one or more services did not become healthy; see 'dbctl.sh logs'"
-  cmd_provision
+  cmd_health "$@"
+  cmd_provision "$@"
   cmd_info
 }
 
+cmd_health() {
+  if [[ $# -eq 0 ]]; then set -- postgres mysql mariadb oracle; fi
+  local service timeout
+  for service in "$@"; do
+    timeout=300
+    if [[ "$service" == oracle ]]; then timeout=900; fi
+    wait_healthy "migr8-$service" "$timeout" || die "$service did not become healthy"
+  done
+}
+
 cmd_provision() {
-  echo "provisioning disposable Oracle test schema ${ORACLE_TEST_USER}"
-  "$PY" "$HERE/provision_oracle.py"
-  echo "provisioning disposable PostgreSQL test schema"
-  "$PY" "$HERE/provision_postgres.py"
+  if [[ $# -eq 0 || " $* " == *" oracle "* ]]; then
+    echo "provisioning disposable Oracle test schema ${ORACLE_TEST_USER}"
+    "$PY" "$HERE/provision_oracle.py"
+  fi
+  if [[ $# -eq 0 || " $* " == *" postgres "* ]]; then
+    echo "provisioning disposable PostgreSQL test schema"
+    "$PY" "$HERE/provision_postgres.py"
+  fi
 }
 
 cmd_info() {
   echo
   echo "Oracle    : localhost:${ORACLE_HOST_PORT}/FREEPDB1 user=${ORACLE_TEST_USER}"
   echo "PostgreSQL: host=127.0.0.1 port=${POSTGRES_HOST_PORT} dbname=${POSTGRES_DB} user=${POSTGRES_USER}"
+  echo "MySQL     : 127.0.0.1:${MIGR8_MYSQL_PORT}"
+  echo "MariaDB   : 127.0.0.1:${MIGR8_MARIADB_PORT}"
   echo
   echo "Run the integration suites with:"
   echo "  testenv/dbctl.sh test"
@@ -149,6 +160,14 @@ export MIGR8_PG_PORT="${POSTGRES_HOST_PORT}"
 export MIGR8_PG_DB="${POSTGRES_DB}"
 export MIGR8_PG_USER="${POSTGRES_USER}"
 export MIGR8_PG_PASSWORD="${POSTGRES_PASSWORD}"
+export MIGR8_MYSQL_PORT="${MIGR8_MYSQL_PORT}"
+export MIGR8_MYSQL_DB="${MIGR8_MYSQL_DB:-migr8_test}"
+export MIGR8_MYSQL_USER="${MIGR8_MYSQL_USER:-migr8_test}"
+export MIGR8_MYSQL_PASSWORD="${MIGR8_MYSQL_PASSWORD:-migr8_test}"
+export MIGR8_MARIADB_PORT="${MIGR8_MARIADB_PORT}"
+export MIGR8_MARIADB_DB="${MIGR8_MARIADB_DB:-migr8_test}"
+export MIGR8_MARIADB_USER="${MIGR8_MARIADB_USER:-migr8_test}"
+export MIGR8_MARIADB_PASSWORD="${MIGR8_MARIADB_PASSWORD:-migr8_test}"
 ENVEOF
 }
 
@@ -160,7 +179,7 @@ case "${1:-}" in
   start)     "${COMPOSE[@]}" start ;;
   ps)        "${COMPOSE[@]}" ps ;;
   logs)      shift; "${COMPOSE[@]}" logs --tail 200 "$@" ;;
-  health)    wait_healthy migr8-postgres 60; wait_healthy migr8-oracle 60 ;;
+  health)    shift; cmd_health "$@" ;;
   provision) cmd_provision ;;
   versions)  cmd_versions ;;
   info)      cmd_info ;;

@@ -61,6 +61,23 @@ with the same counts, `up` 36 s and `test` 83 s.
 |---|---|---|---|
 | Oracle Database Free | `127.0.0.1:15210` → `FREEPDB1` | `MIGR8_TEST` / test-only password; `SYS` for provisioning only | volume `migr8-testenv-oracle-data` |
 | PostgreSQL | `127.0.0.1:15433` | `migr8_test` / test-only password | volume `migr8-testenv-postgres-data` |
+| MySQL 8.4 | `127.0.0.1:13306` | `migr8_test` / test-only password | volume `migr8-testenv-mysql-data` |
+| MariaDB 11.8 | `127.0.0.1:13307` | `migr8_test` / test-only password | volume `migr8-testenv-mariadb-data` |
+
+To run just the MySQL and MariaDB suites:
+
+```sh
+testenv/dbctl.sh up mysql mariadb
+testenv/dbctl.sh test -q -m 'mysql or mariadb'
+```
+
+The images create the database and its test account on first startup. The test
+fixtures clear objects inside that database. Reserve it for this suite.
+
+`testenv/test_mysql_tls.sh` starts temporary containers from the same images.
+It migrates over verified TLS and checks rejection of a wrong hostname, an
+untrusted CA and a server configured without TLS. It requires OpenSSL and the
+synced project environment.
 
 PostgreSQL uses 15433 rather than 15432 because 15432 was already taken on the
 development host. Override any port or credential in `testenv/.env`, which is

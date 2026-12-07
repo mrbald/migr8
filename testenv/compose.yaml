@@ -59,8 +59,49 @@ services:
       timeout: 5s
       retries: 40
 
+  mysql:
+    image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    container_name: migr8-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: migr8_root_test
+      MYSQL_DATABASE: ${MIGR8_MYSQL_DB:-migr8_test}
+      MYSQL_USER: ${MIGR8_MYSQL_USER:-migr8_test}
+      MYSQL_PASSWORD: ${MIGR8_MYSQL_PASSWORD:-migr8_test}
+    ports:
+      - "127.0.0.1:${MIGR8_MYSQL_PORT:-13306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u$$MYSQL_USER $$MYSQL_DATABASE -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  mariadb:
+    image: mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+    container_name: migr8-mariadb
+    command: ["--log-bin", "--sync-binlog=1", "--innodb-flush-log-at-trx-commit=1"]
+    environment:
+      MARIADB_ROOT_PASSWORD: migr8_root_test
+      MARIADB_DATABASE: ${MIGR8_MARIADB_DB:-migr8_test}
+      MARIADB_USER: ${MIGR8_MARIADB_USER:-migr8_test}
+      MARIADB_PASSWORD: ${MIGR8_MARIADB_PASSWORD:-migr8_test}
+    ports:
+      - "127.0.0.1:${MIGR8_MARIADB_PORT:-13307}:3306"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
 volumes:
   oracle-data:
     name: migr8-testenv-oracle-data
   postgres-data:
     name: migr8-testenv-postgres-data
+  mysql-data:
+    name: migr8-testenv-mysql-data
+  mariadb-data:
+    name: migr8-testenv-mariadb-data

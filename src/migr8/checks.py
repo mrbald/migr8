@@ -15,7 +15,7 @@ from .adapters.base import Adapter
 from .errors import MetadataDamagedError, PythonSyntaxError, SqlSyntaxError, UsageError
 from .manifest import Language, Mode
 from .model import LAYOUT_VERSION, Capture, CapturedUnit
-from .sqltext import Statement, normalize
+from .sqltext import Statement
 
 #: What :func:`preflight` checked, named for the report that says so.
 CHECKS = (
@@ -99,7 +99,7 @@ def admit_sql_entry(
     scanner classifies every ``BEGIN`` or ``DECLARE`` file as a block whichever
     engine will run it.
     """
-    statement = normalize(read_sql_entry(unit, phase=phase))
+    statement = adapter.normalize_sql(read_sql_entry(unit, phase=phase))
     if unit.mode is Mode.ATOMIC:
         adapter.admit_statement(statement, mode=Mode.ATOMIC, in_batch=False)
         return AdmittedSql(statement, SqlCategory.ATOMIC_STATEMENT)
