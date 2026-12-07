@@ -25,6 +25,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Database",
   "Topic :: Software Development :: Version Control",
   "Topic :: System :: Systems Administration",
@@ -53,6 +54,7 @@ dev = [
   "coverage[toml]>=7.6",
   "ruff>=0.15",
   "mypy>=1.18",
+  "ty==1.2.0",
   # Both drivers, so the type gate and the live suites see the real modules
   # rather than a missing-import stub.
   "oracledb>=3.4.0",
@@ -74,7 +76,16 @@ pattern = 'TOOL_VERSION = "(?P<version>[^"]+)"'
 packages = ["src/migr8"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "examples", "testenv", "deploy", "migr8"]
+include = [
+  "src",
+  "tests",
+  "docs",
+  "examples",
+  "testenv",
+  "deploy",
+  "migr8",
+  "scripts/check_installed_licenses.py",
+]
 
 [tool.ruff]
 line-length = 100
@@ -100,8 +111,7 @@ ignore = [
   "RUF059",
 ]
 
-# Type-check at the supported floor, so a 3.13 or 3.14 only API is an error
-# here rather than a failure on an operator's 3.12 interpreter.
+# Type-check at the supported floor to catch APIs unavailable on Python 3.12.
 [tool.mypy]
 python_version = "3.12"
 files = ["src/migr8", "testenv"]
@@ -110,11 +120,16 @@ warn_redundant_casts = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-# Both installed drivers ship py.typed. This override keeps the build working
-# where they are absent -- the adapters are optional extras, and `mypy src` must
-# still run without them installed.
+# Both installed drivers ship py.typed. The drivers are optional extras, so
+# this override also lets `mypy` run in environments without them.
 module = ["oracledb.*", "psycopg.*"]
 ignore_missing_imports = true
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["src/migr8", "testenv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

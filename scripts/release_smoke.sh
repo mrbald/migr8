@@ -164,17 +164,6 @@ if dist.version != version or migr8.TOOL_VERSION != version:
     sys.exit(f"installed {dist.version}, TOOL_VERSION {migr8.TOOL_VERSION}, wheel {version}")
 print(f"ok: {tag} migr8 {version} is a regular install; TOOL_VERSION matches the wheel")
 
-expected = {"LICENSE", "LICENSING.md", "COMMERCIAL.md"}
-declared = set(dist.metadata.get_all("License-File") or ())
-if declared != expected:
-    sys.exit(f"License-File metadata {sorted(declared)} != {sorted(expected)}")
-files = {str(f): f for f in dist.files or ()}
-for name in sorted(expected):
-    hits = [f for key, f in files.items() if key.endswith(f".dist-info/licenses/{name}")]
-    if not hits or not Path(dist.locate_file(hits[0])).is_file():
-        sys.exit(f"license file {name} missing from the dist-info")
-print(f"ok: {tag} license files installed: {', '.join(sorted(expected))}")
-
 
 def canonical(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -195,7 +184,7 @@ for owner, module in drivers.items():
     present = importlib.util.find_spec(module) is not None
     if present != (owner == profile):
         sys.exit(f"{module} {'present' if present else 'absent'} in the {profile} profile")
-for tool in ("pytest", "ruff", "mypy", "coverage", "hatchling"):
+for tool in ("pytest", "ruff", "mypy", "ty", "coverage", "hatchling"):
     if importlib.util.find_spec(tool) is not None or canonical(tool) in installed:
         sys.exit(f"{tool} is installed in the {profile} profile")
 source = f"migr8, pip and runtime-{profile}.txt" if closure else "migr8 and pip"
@@ -205,6 +194,10 @@ print(
     f"{driver}); no foreign driver or dev tool"
 )
 EOF
+
+    "$venv/bin/python" "$repo/scripts/check_installed_licenses.py" "$repo" \
+        || fail "[$profile] installed licenses"
+    ok "[$profile] installed license metadata and contents match the checkout"
 
     local said
     said="$(bounded 60 "$venv/bin/migr8" --version)" || fail "[$profile] migr8 --version"

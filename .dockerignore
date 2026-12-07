@@ -1,7 +1,5 @@
-# Build context for deploy/container-job/Containerfile. The image copies
-# pyproject.toml, README.md, src/ and examples/; everything else only slows the
-# upload of the context, and a __pycache__ inside a migration unit would make
-# the tool refuse that unit.
+# Build context for deploy/container-job/Containerfile. Generated files slow
+# the upload, and migr8 refuses a migration unit containing __pycache__.
 .git
 .venv
 .scratch

@@ -190,8 +190,8 @@ performance at scale remain [open gates](docs/ACCEPTANCE.md#open-gates).
 From the repository root, with [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-uv sync --all-extras
-uv run pytest -m "not oracle and not postgres"
+uv sync --locked --all-extras
+uv run --locked pytest -m "not oracle and not postgres"
 testenv/dbctl.sh up
 testenv/dbctl.sh test
 testenv/dbctl.sh down

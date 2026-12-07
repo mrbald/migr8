@@ -4,10 +4,8 @@
 # `databases` brings up Oracle and PostgreSQL and runs the whole suite against
 # them. README's "tests" badge tracks this workflow, so it covers both jobs.
 #
-# `checks` runs on the oldest and newest supported interpreters. The floor in
-# pyproject.toml is a promise to operators, and an untested floor is not one.
-# `databases` runs on the newest only: it provisions Oracle, which dominates
-# its runtime, and the adapters it exercises are version-independent DB-API.
+# `checks` runs on Python 3.12 through 3.15. `databases` runs on Python 3.14
+# alongside the migration job image. Provisioning Oracle dominates its runtime.
 #
 # release.yml calls this workflow as its `gates` job, so a release passes the
 # same list. `uv sync --locked` fails when uv.lock no longer matches
@@ -32,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.14"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     name: checks (${{ matrix.python-version }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
