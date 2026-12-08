@@ -37,7 +37,7 @@ dependencies = []
 
 [project.optional-dependencies]
 oracle = ["oracledb>=3.4.0"]
-postgres = ["psycopg[binary]>=3.2.0"]
+postgres = ["psycopg[binary]>=3.3.9"]
 mysql = ["PyMySQL[rsa]>=1.2.4"]
 mariadb = ["PyMySQL[rsa]>=1.2.4"]
 
@@ -61,7 +61,7 @@ dev = [
   "ty==1.2.0",
   # Type-check and run the live suites with the optional drivers installed.
   "oracledb>=3.4.0",
-  "psycopg[binary]>=3.2.0",
+  "psycopg[binary]>=3.3.9",
   "PyMySQL[rsa]>=1.2.4",
   "types-pymysql>=1.2.4.20261204",
 ]
