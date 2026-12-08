@@ -504,7 +504,7 @@ provides-extras = ["mariadb", "mysql", "oracle", "postgres"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "coverage", extras = ["toml"], specifier = ">=7.6" },
+    { name = "coverage", extras = ["toml"], specifier = ">=7.18.0" },
     { name = "mypy", specifier = ">=1.18" },
     { name = "oracledb", specifier = ">=3.4.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.0" },

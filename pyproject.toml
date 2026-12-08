@@ -55,7 +55,7 @@ dev = [
   # branch coverage over the pure core, enforced at 100% ([tool.coverage.report]
   # names the modules and argues the scope). `[toml]` extra so the config lives
   # in this file with its reasoning beside it.
-  "coverage[toml]>=7.6",
+  "coverage[toml]>=7.18.0",
   "ruff>=0.15",
   "mypy>=1.18",
   "ty==1.2.0",
