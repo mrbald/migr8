@@ -22,3 +22,6 @@ deploy/container-job/generated/
 
 # Generated TLS fixture for the disposable Oracle test database
 testenv/tls/
+
+# JetBrains IDE project directory
+.idea/
