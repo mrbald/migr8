@@ -35,14 +35,14 @@ Install from the repository root in a virtual environment. MySQL and MariaDB sup
 | MySQL 8.4, InnoDB | `python -m pip install '.[mysql]'` | Supported table and index DDL uses restartable mode. |
 | MariaDB 11.8, InnoDB | `python -m pip install '.[mariadb]'` | The same DDL profile, tested on MariaDB. |
 
-Once 0.3.0 is available on your package index, install a server profile with, for example, `python -m pip install 'migr8[mysql]>=0.3.0'`. The MySQL and MariaDB adapters each require a dedicated database on one writer. Their example includes separate configurations and one shared manifest. [MySQL and MariaDB example](https://github.com/mrbald/migr8/tree/main/examples/mysql) · [Configuration and SQL limits](https://github.com/mrbald/migr8/blob/main/docs/MANUAL.md#mysql-and-mariadb) · [Tested versions](https://github.com/mrbald/migr8/blob/main/docs/ACCEPTANCE.md)
+The current release is 0.4.0; install a server profile from your package index with, for example, `python -m pip install 'migr8[mysql]>=0.4.0'`. The MySQL and MariaDB adapters each require a dedicated database on one writer. Their example includes separate configurations and one shared manifest. [MySQL and MariaDB example](https://github.com/mrbald/migr8/tree/main/examples/mysql) · [Configuration and SQL limits](https://github.com/mrbald/migr8/blob/main/docs/MANUAL.md#mysql-and-mariadb) · [Tested versions](https://github.com/mrbald/migr8/blob/main/docs/ACCEPTANCE.md)
 
 ## Run a single file
 
-The 0.3.0 release build also produces `migr8-0.3.0.pyz`. With a manifest and configuration in the current directory, use the archive directly.
+The 0.4.0 release build also produces `migr8-0.4.0.pyz`. With a manifest and configuration in the current directory, use the archive directly.
 
 ```sh
-python3 /path/to/migr8-0.3.0.pyz validate --offline
+python3 /path/to/migr8-0.4.0.pyz validate --offline
 ```
 
 SQLite works with the standard library. For a server database, install its `runtime-<extra>.txt` closure in a virtual environment and run the same file with that environment’s Python. The GitHub release includes checksums for its artifacts. [Releases](https://github.com/mrbald/migr8/releases) · [Release process](https://github.com/mrbald/migr8/blob/main/docs/RELEASING.md)
